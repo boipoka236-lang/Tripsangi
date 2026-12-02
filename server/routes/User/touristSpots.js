@@ -2,8 +2,48 @@ import express from 'express';
 import { body, validationResult } from 'express-validator';
 import TouristSpot from '../../models/TouristSpot.js';
 import { auth, optionalAuth } from '../../middleware/auth.js';
+import { haversineKm, resolveCoords } from '../../utils/geo.js';
 
 const router = express.Router();
+
+/* -------------------- GET NEAREST TOURIST SPOTS -------------------- */
+router.get('/nearest', async (req, res) => {
+  try {
+    const lat = parseFloat(req.query.lat);
+    const lng = parseFloat(req.query.lng);
+    const maxDistance = req.query.maxDistance ? parseFloat(req.query.maxDistance) : null;
+    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 20;
+
+    if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ message: 'Valid lat and lng query parameters are required' });
+    }
+
+    const spots = await TouristSpot.find().lean();
+    const withDistance = spots
+      .map((spot) => {
+        const coords = resolveCoords(spot);
+        if (!coords) return null;
+        const distanceKm = haversineKm(lat, lng, coords.lat, coords.lng);
+        return {
+          ...spot,
+          coordinates: coords,
+          distanceKm,
+        };
+      })
+      .filter((s) => s !== null && (maxDistance === null || Number.isNaN(maxDistance) || s.distanceKm <= maxDistance))
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, Number.isNaN(limit) ? 20 : limit);
+
+    res.json({
+      userLocation: { lat, lng },
+      count: withDistance.length,
+      spots: withDistance,
+    });
+  } catch (err) {
+    console.error('❌ Error fetching nearest tourist spots:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
 
 /* -------------------- GET ALL SPOTS (with optional location & pagination) -------------------- */
 router.get('/', async (req, res) => {

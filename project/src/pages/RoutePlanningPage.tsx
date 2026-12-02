@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { MapPin, Clock, Navigation } from 'lucide-react';
 
+import { API_BASE } from '../config/api';
+
 export default function RoutePlanningPage() {
   const [touristSpots, setTouristSpots] = useState([]);
   const [selectedSpots, setSelectedSpots] = useState<string[]>([]);
@@ -11,7 +13,7 @@ export default function RoutePlanningPage() {
   useEffect(() => {
     const fetchLocations = async () => {
       try {
-        const res = await fetch('http://localhost:5000/api/tourist-spots');
+        const res = await fetch(`${API_BASE}/api/tourist-spots`);
         const data = await res.json();
 
         const uniqueLocations = Array.from(
@@ -36,8 +38,8 @@ export default function RoutePlanningPage() {
     const fetchTouristSpots = async () => {
       try {
         const url = locationFilter
-          ? `http://localhost:5000/api/tourist-spots?location=${encodeURIComponent(locationFilter)}`
-          : 'http://localhost:5000/api/tourist-spots';
+          ? `${API_BASE}/api/tourist-spots?location=${encodeURIComponent(locationFilter)}`
+          : `${API_BASE}/api/tourist-spots`;
 
         const res = await fetch(url);
         const data = await res.json();

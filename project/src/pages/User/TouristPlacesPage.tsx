@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Clock, DollarSign } from 'lucide-react';
+import { API_BASE } from '../../config/api';
 
 // Define the interface for Tourist Spot
 interface TouristSpot {
   _id: string;
   name: string;
   description: string;
-  image: string;
+  image?: string;
+  images?: string[];
   bestTime?: string;
   entryFee?: string;
 }
@@ -21,12 +23,12 @@ export default function TouristPlacesPage() {
   useEffect(() => {
     const fetchTouristSpots = async () => {
       try {
-        const response = await fetch('http://localhost:5000/api/tourist-spots');
+        const response = await fetch(`${API_BASE}/api/tourist-spots`);
         if (!response.ok) {
           throw new Error('Failed to fetch tourist spots');
         }
         const data = await response.json();
-        setTouristSpots(data);
+        setTouristSpots(Array.isArray(data) ? data : data.spots || []);
       } catch (error) {
         setError((error as Error).message);
       } finally {

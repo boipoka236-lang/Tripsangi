@@ -10,6 +10,7 @@ import adminTouristSpotsRoutes from './adminTouristSpotsRoutes.js';
 import adminLocation from './adminLocation.js';
 import adminStatsRoutes from './adminStatsRoutes.js';
 import adminAgency from './adminAgency.js';
+import adminOrdersRoutes from './adminOrdersRoutes.js';
 
 const router = express.Router();
 
@@ -33,5 +34,8 @@ router.use('/locations', checkPermission('locations'), adminLocation);
 
 // 🏢 Agency
 router.use('/agency', checkPermission('agency'), adminAgency);
+
+// 📦 Orders
+router.use('/orders', checkPermission('orders'), adminOrdersRoutes);
 
 export default router;

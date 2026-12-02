@@ -1,196 +1,97 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
+/* ---------- CONTEXTS ---------- */
+import { AuthProvider } from './contexts/AuthContext';
+import { ThemeProvider } from './contexts/ThemeContext';
+
+/* ---------- COMPONENTS ---------- */
 import Navbar from './components/Navbar';
 
 /* ---------- USER PAGES ---------- */
 import HomePage from './pages/User/HomePage';
 import LocationPage from './pages/User/LocationPage';
+import LocationDetailPage from './pages/User/LocationDetailPage';
 import ExplorePage from './pages/User/ExplorePage';
 import RoutePlanningPage from './pages/User/RoutePlanningPage';
 import TransportPage from './pages/User/TransportPage';
 import HotelsPage from './pages/User/HotelsPage';
+import HotelDetailsPage from './pages/User/HotelDetailsPage';
 import TouristPlacesPage from './pages/User/TouristPlacesPage';
-import AIItineraryPage from './pages/User/AIItineraryPage';
-import BudgetDashboardPage from './pages/User/BudgetDashboardPage';
-import InsightsPage from './pages/User/InsightsPage';
-import SafetyPage from './pages/User/SafetyPage';
-import ProfilePage from './pages/User/ProfilePage';
-import OrderPage from './pages/User/OrderPage';
+import NearestHotelsPage from './pages/User/NearestHotelsPage';
+import HotelManagerDashboard from './pages/HotelManager/HotelManagerDashboard';
 
 /* ---------- AUTH PAGES ---------- */
-import LoginPage from './pages/Auth/LoginPage';
-import RegisterPage from './pages/Auth/RegisterPage';
+import Login from './pages/Login/Login';
+import Signup from './pages/Login/Signup';
 
 /* ---------- ADMIN PAGES ---------- */
-import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminRoutes from './pages/admin/AdminRoutes';
-import AdminTouristSpots from './pages/admin/AdminTouristSpots';
-import AdminTransport from './pages/admin/AdminTransport';
-import AdminHotels from './pages/admin/AdminHotels';
-import AdminExplore from './pages/admin/AdminExplore';
-import AdminOrders from './pages/admin/AdminOrders';
-import AdminUsers from './pages/admin/AdminUsers';
 
-/* ---------- CONTEXT & ROUTE GUARDS ---------- */
-import { AuthProvider } from './contexts/AuthContext';
-import PrivateRoute from './components/PrivateRoute';
-import AdminRoute from './components/AdminRoute';
+import AdminLayout from './pages/admin/AdminLayout';
+import AdminDashboard from './pages/admin/AdminDashboard';
+import AdminTouristSpots from './pages/admin/AdminTouristSpots';
+import AdminLocations from './pages/admin/AdminLocations';
+import AdminHotels from './pages/admin/AdminHotels';
+import AdminTransports from './pages/admin/AdminTransports';
+import AdminOrders from './pages/admin/AdminOrders';
+import SuperAdminDashboard from './pages/admin/SuperAdminDashboard';
 
 function App() {
   return (
-    <AuthProvider>
-      <Router>
-        <div className="min-h-screen bg-gray-50">
-          <Navbar />
+    <BrowserRouter>
+      <AuthProvider>
+        <ThemeProvider>
+          <div className='min-h-screen bg-white dark:bg-gray-900 transition-colors duration-200'>
+            <Navbar />
 
-          <Routes>
-            {/* ================= USER ROUTES ================= */}
-            <Route path="/" element={<HomePage />} />
-            <Route path="/location" element={<LocationPage />} />
-            <Route path="/explore/:locationId" element={<ExplorePage />} />
-            <Route path="/route-planning" element={<RoutePlanningPage />} />
-            <Route path="/transport" element={<TransportPage />} />
-            <Route path="/hotels" element={<HotelsPage />} />
-            <Route path="/tourist-places" element={<TouristPlacesPage />} />
+            <Routes>
+              {/* ---------- USER ROUTES ---------- */}
+              <Route path='/' element={<HomePage />} />
 
-            <Route
-              path="/ai-itinerary"
-              element={
-                <PrivateRoute>
-                  <AIItineraryPage />
-                </PrivateRoute>
-              }
-            />
+              <Route path='/locations' element={<LocationPage />} />
+              <Route path='/locations/:id' element={<LocationDetailPage />} />
 
-            <Route
-              path="/budget"
-              element={
-                <PrivateRoute>
-                  <BudgetDashboardPage />
-                </PrivateRoute>
-              }
-            />
+              {/* Alias */}
+              <Route path='/destinations' element={<LocationPage />} />
 
-            <Route
-              path="/insights"
-              element={
-                <PrivateRoute>
-                  <InsightsPage />
-                </PrivateRoute>
-              }
-            />
+              <Route path='/explore/:id' element={<ExplorePage />} />
+              <Route path='/route-planning' element={<RoutePlanningPage />} />
+              <Route path='/transport' element={<TransportPage />} />
+              <Route path='/hotels' element={<HotelsPage />} />
+              <Route path='/hotels/:id' element={<HotelDetailsPage />} />
+              <Route path='/hotel-details/:id' element={<HotelDetailsPage />} />
+              <Route path='/hotel/:id' element={<HotelsPage />} />
+              <Route path='/nearest-hotels' element={<NearestHotelsPage />} />
+              <Route path='/tourist-places' element={<TouristPlacesPage />} />
 
-            <Route
-              path="/safety"
-              element={
-                <PrivateRoute>
-                  <SafetyPage />
-                </PrivateRoute>
-              }
-            />
+              {/* ---------- HOTEL MANAGER ROUTES ---------- */}
+              <Route path='/hotel-manager' element={<HotelManagerDashboard />} />
 
-            <Route
-              path="/profile"
-              element={
-                <PrivateRoute>
-                  <ProfilePage />
-                </PrivateRoute>
-              }
-            />
+              {/* ---------- AUTH ---------- */}
+              <Route path='/login' element={<Login />} />
+              <Route path='/signup' element={<Signup />} />
 
-            <Route
-              path="/order"
-              element={
-                <PrivateRoute>
-                  <OrderPage />
-                </PrivateRoute>
-              }
-            />
+              {/* ---------- ADMIN ROUTES ---------- */}
+              <Route path='/admin' element={<AdminLayout />}>
+                <Route index element={<AdminDashboard />} />
+                <Route path='dashboard' element={<AdminDashboard />} />
+                <Route path='locations' element={<AdminLocations />} />
+                <Route path='hotels' element={<AdminHotels />} />
+                <Route path='transports' element={<AdminTransports />} />
+                <Route path='tourist-spots' element={<AdminTouristSpots />} />
+                <Route path='orders' element={<AdminOrders />} />
+                <Route path='nearest-hotels' element={<NearestHotelsPage />} />
+              </Route>
 
-            {/* ================= AUTH ROUTES ================= */}
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
+              {/* ---------- SUPERADMIN ROUTES ---------- */}
+              <Route path='/superadmin' element={<SuperAdminDashboard />} />
+            </Routes>
 
-            {/* ================= ADMIN ROUTES ================= */}
-            <Route
-              path="/admin"
-              element={
-                <AdminRoute>
-                  <AdminDashboard />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/routes"
-              element={
-                <AdminRoute>
-                  <AdminRoutes />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/tourist-spots"
-              element={
-                <AdminRoute>
-                  <AdminTouristSpots />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/transport"
-              element={
-                <AdminRoute>
-                  <AdminTransport />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/hotels"
-              element={
-                <AdminRoute>
-                  <AdminHotels />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/explore"
-              element={
-                <AdminRoute>
-                  <AdminExplore />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/orders"
-              element={
-                <AdminRoute>
-                  <AdminOrders />
-                </AdminRoute>
-              }
-            />
-
-            <Route
-              path="/admin/users"
-              element={
-                <AdminRoute>
-                  <AdminUsers />
-                </AdminRoute>
-              }
-            />
-          </Routes>
-
-          <Toaster position="top-right" />
-        </div>
-      </Router>
-    </AuthProvider>
+            <Toaster position='top-right' />
+          </div>
+        </ThemeProvider>
+      </AuthProvider>
+    </BrowserRouter>
   );
 }
 

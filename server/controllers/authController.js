@@ -6,22 +6,40 @@ export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // Check if user exists
+    // 1️⃣ Check if user exists
     const user = await User.findOne({ email });
-    if (!user) return res.status(401).json({ message: 'Invalid email or password' });
+    if (!user) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
 
-    // Verify password
+    // 2️⃣ Verify password
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(401).json({ message: 'Invalid email or password' });
+    if (!isMatch) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
 
-    // Generate JWT token
-    const token = jwt.sign({ id: user._id, isAdmin: user.isAdmin }, 'your_jwt_secret', {
-      expiresIn: '1h',
+    // 3️⃣ Generate JWT token (🔥 FIXED)
+    const token = jwt.sign(
+      {
+        userId: user._id, // ✅ MUST MATCH middleware
+        role: user.role, // ✅ REQUIRED for verifyAdmin
+      },
+      process.env.JWT_SECRET, // ✅ ENV based secret
+      { expiresIn: '7d' }, // ✅ Better for admin panel
+    );
+
+    // 4️⃣ Send safe response
+    res.status(200).json({
+      message: 'Login successful',
+      token,
+      user: {
+        id: user._id,
+        email: user.email,
+        role: user.role,
+      },
     });
-
-    // Send token & user details
-    res.status(200).json({ token, user });
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('❌ Login error:', error);
+    res.status(500).json({ message: 'Server error' });
   }
 };

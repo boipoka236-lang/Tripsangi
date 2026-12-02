@@ -23,7 +23,11 @@ export const auth = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded; // { id, role, isAdmin }
+    req.user = {
+      ...decoded,
+      id: decoded.userId || decoded.id,
+    }; // { userId, id, role }
+    req.userId = decoded.userId || decoded.id; // for backward compatibility
     next();
   } catch (error) {
     return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
@@ -57,6 +61,21 @@ export const verifyAdmin = (req, res, next) => {
 
   if (req.user.role !== 'admin' && req.user.role !== 'superadmin') {
     return res.status(403).json({ message: 'Admins only' });
+  }
+
+  next();
+};
+
+/* ==============================
+ 🔒 Verify Hotel Manager Access
+ ============================== */
+export const verifyHotelManager = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ message: 'Unauthorized' });
+  }
+
+  if (!['hotel_manager', 'admin', 'superadmin'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Hotel managers or admins only' });
   }
 
   next();

@@ -13,6 +13,10 @@ const touristSpotSchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
     location: { type: String, required: true }, // Google Maps location as plain text
+    coordinates: {
+      lat: { type: Number },
+      lng: { type: Number },
+    },
     description: { type: String, required: true },
     images: [{ type: String }], // array of images
     bestTime: { type: String },

@@ -1,118 +1,186 @@
+import express from 'express';
 import Hotel from '../../models/hotel.js';
 import TouristSpot from '../../models/TouristSpot.js';
 import Transport from '../../models/transport.js';
+import Location from '../../models/Location.js';
+import { haversineKm, resolveCoords } from '../../utils/geo.js';
+
+const router = express.Router();
 
 /**
- * 🧠 Intelligent User & Budget AI Engine
- * Purpose: Suggest optimized hotels, transport, and tourist spots based on budget, user age, and travel type.
+ * POST /api/ai/plan-route
+ * Calculates an actual itemized budget & day-by-day itinerary using real DB hotels, transports, and distances.
  */
-export const intelligentBudgetPlanner = async ({ user, place, days, budget }) => {
-  // ----------------------------------
-  // 🛑 AGE SAFETY RULE
-  // ----------------------------------
-  if (user.age < 18 && user.travelType === 'solo') {
-    return {
-      allowed: false,
-      reason: 'Underage users are not allowed to travel alone',
-      suggestion: 'Please travel with family or guardian',
-    };
-  }
+router.post('/plan-route', async (req, res) => {
+  try {
+    const {
+      destinations = [],
+      days = 3,
+      travelers = 1,
+      targetBudget = 10000,
+    } = req.body;
 
-  // ----------------------------------
-  // 📍 FETCH DATA FROM DATABASE
-  // ----------------------------------
-  const hotels = await Hotel.find({ location: place });
-  const transports = await Transport.find({ location: place });
-  const spots = await TouristSpot.find({ location: place });
+    const cleanDestinations = Array.isArray(destinations)
+      ? destinations.map((d) => String(d).trim()).filter(Boolean)
+      : [];
 
-  if (!hotels.length || !transports.length || !spots.length) {
-    return {
-      allowed: false,
-      reason: 'Insufficient data for this location',
-    };
-  }
+    if (cleanDestinations.length === 0) {
+      return res.status(400).json({ message: 'At least one destination is required' });
+    }
 
-  // ----------------------------------
-  // 💰 COST CALCULATION LOGIC
-  // ----------------------------------
-  const cheapestHotel = hotels.reduce((min, h) => (h.price < min.price ? h : min));
+    const numDays = Math.max(1, parseInt(days, 10) || 1);
+    const numTravelers = Math.max(1, parseInt(travelers, 10) || 1);
+    const userBudget = Math.max(0, Number(targetBudget) || 0);
 
-  const cheapestTransport = transports.reduce((min, t) => (t.price < min.price ? t : min));
+    const [allLocations, allHotels, allTransports, allSpots] = await Promise.all([
+      Location.find().lean(),
+      Hotel.find().lean(),
+      Transport.find().lean(),
+      TouristSpot.find().lean(),
+    ]);
 
-  const hotelCost = cheapestHotel.price * days;
-  const transportCost = cheapestTransport.price;
-  const foodCost = days * 500; // average food estimation
-  const miscCost = days * 300; // buffer for safety
+    const locationMap = new Map(allLocations.map((l) => [String(l._id), l]));
 
-  const totalEstimatedCost = hotelCost + transportCost + foodCost + miscCost;
+    // Resolve coordinates & matching DB data for each destination stop
+    const stopCoords = [];
+    let matchedHotels = [];
+    let matchedTransports = [];
+    let matchedSpots = [];
 
-  if (totalEstimatedCost > budget) {
-    return {
-      allowed: false,
-      reason: 'Budget insufficient',
-      estimatedCost: totalEstimatedCost,
-      suggestion: 'Reduce days, choose cheaper options, or increase budget',
-    };
-  }
+    for (const destName of cleanDestinations) {
+      const lower = destName.toLowerCase();
+      const loc = allLocations.find(
+        (l) =>
+          l.name?.toLowerCase().includes(lower) ||
+          l.city?.toLowerCase().includes(lower) ||
+          lower.includes(l.city?.toLowerCase() || '__none__'),
+      );
 
-  // ----------------------------------
-  // 🗺️ SMART ROUTE PLANNING (Simple Greedy Algorithm)
-  // ----------------------------------
-  // Sort spots by distance from first spot (naive approach, can later integrate Google Maps / Geoapify)
-  const sortedSpots = spots.sort((a, b) => {
-    const distA = Math.hypot(
-      a.coordinates.lat - cheapestHotel.coordinates.lat,
-      a.coordinates.lng - cheapestHotel.coordinates.lng,
-    );
-    const distB = Math.hypot(
-      b.coordinates.lat - cheapestHotel.coordinates.lat,
-      b.coordinates.lng - cheapestHotel.coordinates.lng,
-    );
-    return distA - distB;
-  });
+      const coords = loc ? resolveCoords(loc) : resolveCoords({ name: destName });
+      if (coords) stopCoords.push({ name: destName, coords });
 
-  // Divide spots across days
-  const spotsPerDay = Math.ceil(sortedSpots.length / days);
-  const dailyPlan = [];
-  for (let i = 0; i < days; i++) {
-    dailyPlan.push(sortedSpots.slice(i * spotsPerDay, (i + 1) * spotsPerDay));
-  }
+      const locIdStr = loc ? String(loc._id) : null;
 
-  // ----------------------------------
-  // ✅ AI DECISION OUTPUT
-  // ----------------------------------
-  return {
-    allowed: true,
-    summary: 'Trip is feasible under given budget',
-    userType: user.travelType,
-    budgetAnalysis: {
-      budget,
-      estimatedCost: totalEstimatedCost,
-      remaining: budget - totalEstimatedCost,
-    },
-    selectedOptions: {
-      hotel: {
-        name: cheapestHotel.name,
-        price: cheapestHotel.price,
-        coordinates: cheapestHotel.coordinates,
+      const stopHotels = allHotels.filter((h) => {
+        const hLocStr = String(h.location || '').toLowerCase();
+        return (locIdStr && String(h.location) === locIdStr) || hLocStr.includes(lower) || h.name?.toLowerCase().includes(lower);
+      });
+      matchedHotels.push(...stopHotels);
+
+      const stopTransports = allTransports.filter(
+        (t) =>
+          t.from?.toLowerCase().includes(lower) ||
+          t.to?.toLowerCase().includes(lower) ||
+          (locIdStr && String(t.location) === locIdStr),
+      );
+      matchedTransports.push(...stopTransports);
+
+      const stopSpots = allSpots.filter((s) => {
+        const sLocStr = String(s.location || '').toLowerCase();
+        return (locIdStr && String(s.location) === locIdStr) || sLocStr.includes(lower);
+      });
+      matchedSpots.push(...stopSpots);
+    }
+
+    // Total route distance across stops
+    let totalDistanceKm = 0;
+    for (let i = 1; i < stopCoords.length; i++) {
+      totalDistanceKm += haversineKm(
+        stopCoords[i - 1].coords.lat,
+        stopCoords[i - 1].coords.lng,
+        stopCoords[i].coords.lat,
+        stopCoords[i].coords.lng,
+      );
+    }
+    totalDistanceKm = Math.round(totalDistanceKm);
+
+    // 1. Actual Hotel Cost
+    const nights = Math.max(1, numDays - 1);
+    const roomsNeeded = Math.ceil(numTravelers / 2);
+    const selectedHotel =
+      matchedHotels.length > 0
+        ? matchedHotels.reduce((min, h) => ((h.price || 2500) < (min.price || 2500) ? h : min), matchedHotels[0])
+        : null;
+    const hotelNightlyRate = selectedHotel?.price > 0 ? selectedHotel.price : 2200;
+    const hotelCost = Math.round(hotelNightlyRate * nights * roomsNeeded);
+
+    // 2. Actual Transport Cost
+    const selectedTransport =
+      matchedTransports.length > 0
+        ? matchedTransports.reduce((min, t) => ((t.price || 800) < (min.price || 800) ? t : min), matchedTransports[0])
+        : null;
+    const transportCost = selectedTransport?.price
+      ? Math.round(selectedTransport.price * numTravelers)
+      : Math.round(Math.max(400, totalDistanceKm * 6) * numTravelers);
+
+    // 3. Food & Sightseeing
+    const foodCost = Math.round(numDays * 600 * numTravelers);
+    const activitiesCost = Math.round(numDays * 350 * numTravelers);
+    const miscCost = Math.round(numDays * 250 * numTravelers);
+
+    const actualTotalCost = hotelCost + transportCost + foodCost + activitiesCost + miscCost;
+    const difference = userBudget - actualTotalCost;
+
+    // Build day-by-day itinerary
+    const uniqueSpots = Array.from(new Map(matchedSpots.map((s) => [String(s._id), s])).values());
+    const itinerary = [];
+    for (let day = 1; day <= numDays; day++) {
+      const stopName = cleanDestinations[Math.min(day - 1, cleanDestinations.length - 1)];
+      const daySpot = uniqueSpots[(day - 1) % Math.max(1, uniqueSpots.length)];
+      itinerary.push({
+        day,
+        location: stopName,
+        highlight: daySpot?.name || `Explore ${stopName} local sights & culture`,
+        estimatedDailyCost: Math.round(actualTotalCost / numDays),
+      });
+    }
+
+    const aiNotes = [
+      selectedHotel
+        ? `Matched hotel "${selectedHotel.name}" at ₹${hotelNightlyRate}/night (${nights} night${nights > 1 ? 's' : ''}, ${roomsNeeded} room${roomsNeeded > 1 ? 's' : ''}).`
+        : `Estimated standard stay at ₹${hotelNightlyRate}/night for ${nights} night${nights > 1 ? 's' : ''}.`,
+      totalDistanceKm > 0
+        ? `Calculated ${totalDistanceKm} km total route distance across your stops.`
+        : 'Includes local sightseeing & transfer transport estimate.',
+      difference >= 0
+        ? `Within your target budget! You have ₹${difference.toLocaleString('en-IN')} buffer remaining.`
+        : `Exceeds target budget by ₹${Math.abs(difference).toLocaleString('en-IN')}. Consider reducing days or choosing budget stays.`,
+    ];
+
+    res.json({
+      destinations: cleanDestinations,
+      days: numDays,
+      travelers: numTravelers,
+      totalDistanceKm,
+      budgetBreakdown: {
+        hotelCost,
+        transportCost,
+        foodCost,
+        activitiesCost,
+        miscCost,
+        actualTotalCost,
+        targetBudget: userBudget,
+        difference,
+        isWithinBudget: difference >= 0,
       },
-      transport: {
-        type: cheapestTransport.type,
-        price: cheapestTransport.price,
-      },
-    },
-    touristCoverage: spots.length,
-    dailyPlan,
-    aiNotes: [
-      'Cheapest hotel selected to optimize budget',
-      'Minimum cost transport chosen',
-      'Tourist spots sorted by proximity to hotel for convenience',
-      'Extra buffer added for food and miscellaneous expenses',
-    ],
-  };
-};
+      selectedHotel: selectedHotel
+        ? {
+            _id: selectedHotel._id,
+            name: selectedHotel.name,
+            price: hotelNightlyRate,
+            location:
+              typeof selectedHotel.location === 'string'
+                ? selectedHotel.location
+                : locationMap.get(String(selectedHotel.location))?.name || cleanDestinations[0],
+          }
+        : null,
+      itinerary,
+      aiNotes,
+    });
+  } catch (error) {
+    console.error('❌ AI Route Planning error:', error.message);
+    res.status(500).json({ message: 'Failed to calculate AI route & budget' });
+  }
+});
 
-// -----------------------------
-// 🟢 Default Export for Router
-// -----------------------------
-export default intelligentBudgetPlanner;
+export default router;

@@ -90,9 +90,13 @@ const userSchema = new mongoose.Schema(
     /* ---------- SYSTEM ---------- */
     role: {
       type: String,
-      enum: ['user', 'admin', 'superadmin'],
+      enum: ['user', 'hotel_manager', 'admin', 'superadmin'],
       default: 'user',
     },
+
+    permissions: [{ type: String }],
+    serviceChargePercent: { type: Number, default: 0 },
+    isBlocked: { type: Boolean, default: false },
 
     savedTrips: [
       {

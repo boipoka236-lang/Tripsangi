@@ -9,6 +9,17 @@ const commentSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+const roomSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true },
+    type: { type: String, default: 'Standard' },
+    price: { type: Number, required: true },
+    availableRooms: { type: Number, default: 1 },
+    amenities: [{ type: String }],
+  },
+  { _id: true },
+);
+
 const hotelSchema = new mongoose.Schema(
   {
     name: {
@@ -17,12 +28,20 @@ const hotelSchema = new mongoose.Schema(
       trim: true,
     },
     location: {
-      type: String, // Google Maps location as plain text
+      type: String, // City / address text
       required: true,
+    },
+    locationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Location',
+    },
+    coordinates: {
+      lat: { type: Number },
+      lng: { type: Number },
     },
     description: {
       type: String,
-      required: true,
+      default: '',
     },
     images: [{ type: String }], // multiple hotel photos
     bestTime: String,
@@ -30,6 +49,12 @@ const hotelSchema = new mongoose.Schema(
     duration: String,
     price: { type: Number, default: 0 },
     rating: { type: Number, default: 0 },
+    availableRooms: { type: Number, default: 10 },
+    rooms: [roomSchema],
+    manager: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
     comments: [commentSchema],
     likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     cancellationRequested: { type: Boolean, default: false },

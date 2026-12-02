@@ -5,70 +5,168 @@ import Location from '../../models/Location.js';
 
 const router = express.Router();
 
-/* -------------------- GET ALL HOTELS -------------------- */
+/* ==================== GET ALL HOTELS ==================== */
 router.get('/', auth, verifyAdmin, async (req, res) => {
   try {
     const { locationId } = req.query;
     const query = locationId ? { location: locationId } : {};
 
-    const hotels = await Hotel.find(query).populate('location', 'name country');
+    const hotels = await Hotel.find(query).sort({ createdAt: -1 });
     res.status(200).json(hotels);
-  } catch (error) {
-    console.error('❌ Error fetching hotels:', error.message);
+  } catch (err) {
+    console.error('❌ Fetch hotels error:', err.message);
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-/* -------------------- CREATE HOTEL -------------------- */
+/* ==================== GET SINGLE HOTEL ==================== */
+router.get('/:id', auth, verifyAdmin, async (req, res) => {
+  try {
+    const hotel = await Hotel.findById(req.params.id);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+    res.status(200).json(hotel);
+  } catch (err) {
+    console.error('❌ Fetch hotel error:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/* ==================== CREATE HOTEL ==================== */
 router.post('/', auth, verifyAdmin, async (req, res) => {
   try {
-    const newHotel = new Hotel(req.body);
-    const savedHotel = await newHotel.save();
+    const payload = { ...req.body };
+    if (payload.image && !payload.images) {
+      payload.images = [payload.image];
+    }
+    const hotel = await Hotel.create(payload);
 
-    // Add hotel reference to location
-    if (req.body.location) {
-      await Location.findByIdAndUpdate(req.body.location, {
-        $push: { hotels: savedHotel._id },
+    if (req.body.locationId) {
+      await Location.findByIdAndUpdate(req.body.locationId, {
+        $push: { hotels: hotel._id },
       });
     }
 
-    res.status(201).json(savedHotel);
-  } catch (error) {
-    console.error('❌ Error creating hotel:', error.message);
-    res.status(500).json({ message: 'Error creating hotel', error });
+    res.status(201).json(hotel);
+  } catch (err) {
+    console.error('❌ Create hotel error:', err.message);
+    res.status(500).json({ message: 'Error creating hotel' });
   }
 });
 
-/* -------------------- UPDATE HOTEL -------------------- */
+/* ==================== UPDATE HOTEL ==================== */
 router.put('/:id', auth, verifyAdmin, async (req, res) => {
   try {
-    const updatedHotel = await Hotel.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const payload = { ...req.body };
+    if (payload.image && !payload.images) {
+      payload.images = [payload.image];
+    }
+    const hotel = await Hotel.findByIdAndUpdate(req.params.id, payload, {
+      new: true,
+    });
 
-    res.status(200).json(updatedHotel);
-  } catch (error) {
-    console.error('❌ Error updating hotel:', error.message);
-    res.status(500).json({ message: 'Error updating hotel', error });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+    res.status(200).json(hotel);
+  } catch (err) {
+    console.error('❌ Update hotel error:', err.message);
+    res.status(500).json({ message: 'Error updating hotel' });
   }
 });
 
-/* -------------------- DELETE HOTEL -------------------- */
+/* ==================== DELETE HOTEL ==================== */
 router.delete('/:id', auth, verifyAdmin, async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    // Remove hotel reference from location
     if (hotel.location) {
       await Location.findByIdAndUpdate(hotel.location, {
         $pull: { hotels: hotel._id },
       });
     }
 
-    await Hotel.findByIdAndDelete(req.params.id);
+    await hotel.deleteOne();
     res.status(200).json({ message: 'Hotel deleted successfully' });
-  } catch (error) {
-    console.error('❌ Error deleting hotel:', error.message);
-    res.status(500).json({ message: 'Error deleting hotel', error });
+  } catch (err) {
+    console.error('❌ Delete hotel error:', err.message);
+    res.status(500).json({ message: 'Error deleting hotel' });
+  }
+});
+
+/* ==================== ADD ROOM ==================== */
+router.post('/:hotelId/rooms', auth, verifyAdmin, async (req, res) => {
+  try {
+    const hotel = await Hotel.findById(req.params.hotelId);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    hotel.rooms.push(req.body);
+    await hotel.save();
+
+    res.status(201).json({ message: 'Room added', rooms: hotel.rooms });
+  } catch (err) {
+    console.error('❌ Add room error:', err.message);
+    res.status(500).json({ message: 'Error adding room' });
+  }
+});
+
+/* ==================== UPDATE ROOM ==================== */
+router.put('/:hotelId/rooms/:roomId', auth, verifyAdmin, async (req, res) => {
+  try {
+    const hotel = await Hotel.findById(req.params.hotelId);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    const room = hotel.rooms.id(req.params.roomId);
+    if (!room) return res.status(404).json({ message: 'Room not found' });
+
+    Object.assign(room, req.body);
+    await hotel.save();
+
+    res.status(200).json({ message: 'Room updated', room });
+  } catch (err) {
+    console.error('❌ Update room error:', err.message);
+    res.status(500).json({ message: 'Error updating room' });
+  }
+});
+
+/* ==================== DELETE ROOM ==================== */
+router.delete('/:hotelId/rooms/:roomId', auth, verifyAdmin, async (req, res) => {
+  try {
+    const hotel = await Hotel.findById(req.params.hotelId);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    const room = hotel.rooms.id(req.params.roomId);
+    if (!room) return res.status(404).json({ message: 'Room not found' });
+
+    room.deleteOne();
+    await hotel.save();
+
+    res.status(200).json({ message: 'Room deleted' });
+  } catch (err) {
+    console.error('❌ Delete room error:', err.message);
+    res.status(500).json({ message: 'Error deleting room' });
+  }
+});
+
+/* ==================== UPDATE ROOM AVAILABILITY ==================== */
+router.patch('/:hotelId/rooms/:roomId/availability', auth, verifyAdmin, async (req, res) => {
+  try {
+    const { availableRooms } = req.body;
+
+    const hotel = await Hotel.findById(req.params.hotelId);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    const room = hotel.rooms.id(req.params.roomId);
+    if (!room) return res.status(404).json({ message: 'Room not found' });
+
+    room.availableRooms = availableRooms;
+    await hotel.save();
+
+    res.status(200).json({
+      message: 'Availability updated',
+      availableRooms: room.availableRooms,
+    });
+  } catch (err) {
+    console.error('❌ Availability error:', err.message);
+    res.status(500).json({ message: 'Error updating availability' });
   }
 });
 

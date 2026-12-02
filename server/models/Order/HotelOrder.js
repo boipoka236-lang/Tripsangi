@@ -29,14 +29,55 @@ const hotelOrderSchema = new mongoose.Schema(
       default: 1,
     },
 
+    roomId: {
+      type: String,
+    },
+
+    roomName: {
+      type: String,
+      default: 'Standard Room',
+    },
+
+    roomPrice: {
+      type: Number,
+      default: 0,
+    },
+
     totalPrice: {
       type: Number,
       required: true,
     },
 
+    discountAmount: {
+      type: Number,
+      default: 0,
+    },
+
+    couponCode: {
+      type: String,
+      default: '',
+    },
+
+    paymentMethod: {
+      type: String,
+      enum: ['card', 'upi', 'netbanking', 'pay_at_hotel'],
+      default: 'card',
+    },
+
+    paymentStatus: {
+      type: String,
+      enum: ['pending', 'paid', 'failed', 'refunded'],
+      default: 'pending',
+    },
+
+    transactionId: {
+      type: String,
+      default: '',
+    },
+
     status: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'cancelled'],
+      enum: ['pending', 'approved', 'confirmed', 'completed', 'rejected', 'cancelled'],
       default: 'pending',
     },
 

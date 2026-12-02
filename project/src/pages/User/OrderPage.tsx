@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { Calendar, Clock, CreditCard } from 'lucide-react';
+import { API_BASE } from '../../config/api';
 
 interface OrderFormData {
   date: string;
@@ -25,7 +26,7 @@ export default function OrderPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const response = await axios.post('http://localhost:5000/api/orders', formData, {
+      const response = await axios.post(`${API_BASE}/api/orders`, formData, {
         withCredentials: true
       });
       toast.success('Order placed successfully!');

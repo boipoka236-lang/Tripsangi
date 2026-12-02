@@ -1,8 +1,9 @@
 import express from 'express';
 import { protect } from '../middleware/auth.js';
 import User from '../models/UserModel.js';
-import Coupon from '../models/imp/Coupon.js';
-import Order from '../models/imp/Order.js';
+import Coupon from '../models/Imp/coupon.js';
+import Order from '../models/Imp/Order.js';
+import HotelOrder from '../models/Order/HotelOrder.js';
 
 const router = express.Router();
 
@@ -96,15 +97,24 @@ router.delete('/coupons/:id', protect, superAdminOnly, async (req, res) => {
 
 /* ==================== ORDER / PAYMENT MANAGEMENT ==================== */
 
-// Get all orders (Hotel + Transport)
+// Get all orders (Hotel + Platform)
 router.get('/orders', protect, superAdminOnly, async (req, res) => {
   try {
-    const orders = await Order.find()
-      .populate('user', 'name email')
-      .populate('admin', 'name email')
-      .sort({ createdAt: -1 });
+    const [platformOrders, hotelOrders] = await Promise.all([
+      Order.find().populate('user', 'name email').populate('admin', 'name email').sort({ createdAt: -1 }).lean(),
+      HotelOrder.find().populate('user', 'name email').populate('hotel', 'name location').sort({ createdAt: -1 }).lean(),
+    ]);
 
-    res.json(orders);
+    const combined = [
+      ...hotelOrders.map((o) => ({
+        ...o,
+        orderType: 'hotel',
+        totalAmount: o.totalPrice || 0,
+      })),
+      ...platformOrders.map((o) => ({ ...o, orderType: 'platform' })),
+    ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    res.json(combined);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch orders' });
   }
@@ -113,18 +123,47 @@ router.get('/orders', protect, superAdminOnly, async (req, res) => {
 // Get total revenue & commission (Super Admin Dashboard)
 router.get('/orders/stats', protect, superAdminOnly, async (req, res) => {
   try {
-    const orders = await Order.find();
+    const [orders, hotelOrders] = await Promise.all([Order.find(), HotelOrder.find()]);
 
-    const totalAmount = orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const totalCommission = orders.reduce((sum, o) => sum + (o.commissionAmount || 0), 0);
+    const platformAmount = orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const hotelAmount = hotelOrders.reduce((sum, o) => sum + (o.totalPrice || 0), 0);
+    const totalAmount = platformAmount + hotelAmount;
+    const totalCommission =
+      orders.reduce((sum, o) => sum + (o.commissionAmount || 0), 0) +
+      Math.round(hotelAmount * 0.1);
 
     res.json({
-      totalOrders: orders.length,
+      totalOrders: orders.length + hotelOrders.length,
       totalAmount,
       totalCommission,
     });
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch order statistics' });
+  }
+});
+
+// Get all users (for role promotion / overview)
+router.get('/users', protect, superAdminOnly, async (req, res) => {
+  try {
+    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    res.json(users);
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to fetch users' });
+  }
+});
+
+// Update user role
+router.put('/users/:id/role', protect, superAdminOnly, async (req, res) => {
+  try {
+    const { role } = req.body;
+    if (!['user', 'hotel_manager', 'admin', 'superadmin'].includes(role)) {
+      return res.status(400).json({ message: 'Invalid role' });
+    }
+    const updated = await User.findByIdAndUpdate(req.params.id, { role }, { new: true }).select('-password');
+    if (!updated) return res.status(404).json({ message: 'User not found' });
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to update user role' });
   }
 });
 

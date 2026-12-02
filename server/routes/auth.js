@@ -7,13 +7,24 @@ import Location from '../models/Location.js';
 
 const router = express.Router();
 
-// User Registration
+/* ================== HELPERS ================== */
+const generateToken = (user) => {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET not configured');
+  }
+
+  return jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, {
+    expiresIn: '7d',
+  });
+};
+
+/* ================== REGISTER ================== */
 router.post(
   '/register',
   [
-    body('email').isEmail().normalizeEmail(),
-    body('password').isLength(),
     body('name').trim().notEmpty(),
+    body('email').isEmail().normalizeEmail(),
+    body('password').isLength({ min: 6 }),
   ],
   async (req, res) => {
     try {
@@ -22,37 +33,69 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { email, password, name, isAdmin } = req.body;
+      const {
+        name,
+        email,
+        password,
+        gender,
+        age,
+        dateOfBirth,
+        homeLocation,
+        interests,
+        budgetPreference,
+        crowdPreference,
+        travelStyle,
+        emergencyContact,
+        medicalNotes,
+        role,
+      } = req.body;
 
       const existingUser = await User.findOne({ email });
       if (existingUser) {
         return res.status(400).json({ message: 'User already exists' });
       }
 
-      const user = new User({ email, password, name, isAdmin });
+      // Allow only 'user' or 'hotel_manager' during public registration
+      const allowedRole = role === 'hotel_manager' ? 'hotel_manager' : 'user';
+
+      const user = new User({
+        name,
+        email,
+        password, // hashed in model
+        gender,
+        age,
+        dateOfBirth,
+        homeLocation: homeLocation?.city ? homeLocation : { city: 'Kolkata', country: 'India' },
+        interests,
+        budgetPreference,
+        crowdPreference,
+        travelStyle,
+        emergencyContact,
+        medicalNotes,
+        role: allowedRole,
+      });
+
       await user.save();
 
-      const token = jwt.sign({ userId: user._id, isAdmin: user.isAdmin }, process.env.JWT_SECRET, {
-        expiresIn: '7d',
-      });
+      const token = generateToken(user);
 
       res.status(201).json({
+        token,
         user: {
           id: user._id,
-          email: user.email,
           name: user.name,
-          isAdmin: user.isAdmin,
+          email: user.email,
+          role: user.role,
         },
-        token,
       });
     } catch (error) {
+      console.error('REGISTER ERROR:', error);
       res.status(500).json({ message: 'Server error' });
     }
   },
 );
 
-
-// User Login
+/* ================== LOGIN ================== */
 router.post(
   '/login',
   [body('email').isEmail().normalizeEmail(), body('password').notEmpty()],
@@ -65,89 +108,105 @@ router.post(
 
       const { email, password } = req.body;
 
-      const user = await User.findOne({ email });
+      const user = await User.findOne({ email }).select('+password');
       if (!user) {
         return res.status(400).json({ message: 'Invalid credentials' });
       }
 
-      const isMatch = await user.comparePassword(password);
+      const isMatch = await user.matchPassword(password);
       if (!isMatch) {
         return res.status(400).json({ message: 'Invalid credentials' });
       }
 
-      const token = jwt.sign({ userId: user._id, isAdmin: user.isAdmin }, process.env.JWT_SECRET, {
-        expiresIn: '7d',
-      });
+      if (user.isBlocked) {
+        return res.status(403).json({ message: 'Account is blocked. Contact Super Admin.' });
+      }
+
+      user.lastLogin = new Date();
+      await user.save();
+
+      const token = generateToken(user);
 
       res.json({
+        token,
         user: {
           id: user._id,
-          email: user.email,
           name: user.name,
-          isAdmin: user.isAdmin,
+          email: user.email,
+          role: user.role,
         },
-        token,
       });
     } catch (error) {
+      console.error('LOGIN ERROR:', error);
       res.status(500).json({ message: 'Server error' });
     }
   },
 );
 
-// Logout
+/* ================== LOGOUT ================== */
+/* JWT is stateless – frontend deletes token */
 router.post('/logout', (req, res) => {
   res.json({ message: 'Logged out successfully' });
 });
 
-// Get User Profile
+/* ================== CURRENT USER ================== */
 router.get('/me', verifyToken, async (req, res) => {
   try {
     const user = await User.findById(req.userId).select('-password');
-    res.json({ user });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    res.json(user);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-// Admin Only Route
+/* ================== ADMIN ROUTES ================== */
 router.get('/admin', verifyToken, verifyAdmin, (req, res) => {
   res.json({ message: 'Admin access granted' });
 });
-router.get('/users', verifyAdmin, async (req, res) => {
+
+/* ================== GET ALL USERS (ADMIN) ================== */
+router.get('/users', verifyToken, verifyAdmin, async (req, res) => {
   try {
-    const users = await User.find().select('-password');
+    const users = await User.find({ isActive: { $ne: false } }).select('-password');
     res.json(users);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-// Delete a user (Admin only)
-router.delete('/users/:id', verifyAdmin, async (req, res) => {
+/* ================== SOFT DELETE USER ================== */
+router.delete('/users/:id', verifyToken, verifyAdmin, async (req, res) => {
   try {
-    await User.findByIdAndDelete(req.params.id);
-    res.json({ message: 'User deleted successfully' });
+    await User.findByIdAndUpdate(req.params.id, { isActive: false });
+    res.json({ message: 'User deactivated successfully' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-
-// Promote a user to admin (Admin only)
-router.put('/users/:id/make-admin', verifyAdmin, async (req, res) => {
+/* ================== PROMOTE TO ADMIN (SUPERADMIN ONLY) ================== */
+router.put('/users/:id/make-admin', verifyToken, async (req, res) => {
   try {
-    const user = await User.findByIdAndUpdate(req.params.id, { isAdmin: true }, { new: true });
+    if (req.user?.role !== 'superadmin') {
+      return res.status(403).json({ message: 'Only superadmin allowed' });
+    }
+
+    const user = await User.findByIdAndUpdate(req.params.id, { role: 'admin' }, { new: true });
+
     res.json({ message: 'User promoted to admin', user });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-// Get admin details
-router.get('/me', verifyToken, async (req, res) => {
+/* ================== ADMIN PROFILE ================== */
+router.get('/admin/me', verifyToken, async (req, res) => {
   try {
     const admin = await User.findById(req.userId).select('-password');
-    if (!admin || !admin.isAdmin) {
+    if (!admin || !['admin', 'superadmin'].includes(admin.role)) {
       return res.status(403).json({ message: 'Access denied' });
     }
     res.json(admin);
@@ -156,7 +215,7 @@ router.get('/me', verifyToken, async (req, res) => {
   }
 });
 
-
+/* ================== PUBLIC LOCATIONS ================== */
 router.get('/locations', async (req, res) => {
   try {
     const locations = await Location.find();
