@@ -55,6 +55,10 @@ const hotelSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+    admin: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
     comments: [commentSchema],
     likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     cancellationRequested: { type: Boolean, default: false },

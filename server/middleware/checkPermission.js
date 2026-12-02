@@ -14,9 +14,13 @@ export const checkPermission = (permission) => {
       return next();
     }
 
-    // Admin has access unless explicit permissions array restricts it
+    // Admin has access unless explicit non-empty permissions array restricts it
     if (req.user.role === 'admin') {
-      if (!Array.isArray(req.user.permissions) || req.user.permissions.includes(permission)) {
+      if (
+        !Array.isArray(req.user.permissions) ||
+        req.user.permissions.length === 0 ||
+        req.user.permissions.includes(permission)
+      ) {
         return next();
       }
     }

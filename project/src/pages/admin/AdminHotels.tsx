@@ -53,11 +53,11 @@ export default function AdminHotels() {
       const h = res.data;
 
       setForm({
-        name: h.name,
-        price: h.price,
-        rating: h.rating,
-        image: h.image,
-        location: h.location?._id,
+        name: h.name || '',
+        price: h.price ?? '',
+        rating: h.rating ?? '',
+        image: h.image || (Array.isArray(h.images) ? h.images[0] : h.images) || '',
+        location: (typeof h.location === 'object' ? h.location?._id : h.location) || '',
       });
 
       setEditingId(hotelId);

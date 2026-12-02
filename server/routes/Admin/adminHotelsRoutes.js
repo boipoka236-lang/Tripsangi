@@ -11,6 +11,11 @@ router.get('/', auth, verifyAdmin, async (req, res) => {
     const { locationId } = req.query;
     const query = locationId ? { location: locationId } : {};
 
+    // Normal admin can only see their own hotels; superadmin sees all
+    if (req.user.role === 'admin') {
+      query.admin = req.user.userId;
+    }
+
     const hotels = await Hotel.find(query).sort({ createdAt: -1 });
     res.status(200).json(hotels);
   } catch (err) {
@@ -24,6 +29,11 @@ router.get('/:id', auth, verifyAdmin, async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    if (req.user.role === 'admin' && hotel.admin?.toString() !== req.user.userId) {
+      return res.status(403).json({ message: 'Not authorized to access this hotel' });
+    }
+
     res.status(200).json(hotel);
   } catch (err) {
     console.error('❌ Fetch hotel error:', err.message);
@@ -34,7 +44,10 @@ router.get('/:id', auth, verifyAdmin, async (req, res) => {
 /* ==================== CREATE HOTEL ==================== */
 router.post('/', auth, verifyAdmin, async (req, res) => {
   try {
-    const payload = { ...req.body };
+    const payload = {
+      ...req.body,
+      admin: req.user.userId,
+    };
     if (payload.image && !payload.images) {
       payload.images = [payload.image];
     }
@@ -56,6 +69,13 @@ router.post('/', auth, verifyAdmin, async (req, res) => {
 /* ==================== UPDATE HOTEL ==================== */
 router.put('/:id', auth, verifyAdmin, async (req, res) => {
   try {
+    const existing = await Hotel.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Hotel not found' });
+
+    if (req.user.role === 'admin' && existing.admin?.toString() !== req.user.userId) {
+      return res.status(403).json({ message: 'Not authorized to update this hotel' });
+    }
+
     const payload = { ...req.body };
     if (payload.image && !payload.images) {
       payload.images = [payload.image];
@@ -64,7 +84,6 @@ router.put('/:id', auth, verifyAdmin, async (req, res) => {
       new: true,
     });
 
-    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
     res.status(200).json(hotel);
   } catch (err) {
     console.error('❌ Update hotel error:', err.message);
@@ -77,6 +96,10 @@ router.delete('/:id', auth, verifyAdmin, async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    if (req.user.role === 'admin' && hotel.admin?.toString() !== req.user.userId) {
+      return res.status(403).json({ message: 'Not authorized to delete this hotel' });
+    }
 
     if (hotel.location) {
       await Location.findByIdAndUpdate(hotel.location, {

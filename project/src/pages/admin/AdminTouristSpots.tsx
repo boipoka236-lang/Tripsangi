@@ -152,13 +152,17 @@ export default function AdminTouristSpots() {
     try {
       const token = localStorage.getItem('token');
 
-      const payload = {
+      const latNum = parseFloat(spotData.coordinates.lat);
+      const lngNum = parseFloat(spotData.coordinates.lng);
+
+      const payload: any = {
         ...spotData,
+        images: spotData.images.filter((img) => img && img.trim()),
         location: spotData.location._id,
-        coordinates: {
-          lat: parseFloat(spotData.coordinates.lat),
-          lng: parseFloat(spotData.coordinates.lng),
-        },
+        coordinates:
+          !Number.isNaN(latNum) && !Number.isNaN(lngNum)
+            ? { lat: latNum, lng: lngNum }
+            : undefined,
       };
 
       if (!selectedSpot) delete (payload as any)._id;

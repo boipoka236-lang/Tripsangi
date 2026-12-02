@@ -15,8 +15,16 @@ router.get('/', auth, verifyAdmin, async (req, res) => {
     if (locationId) query.location = locationId;
     if (availability) query.availability = availability === 'true';
 
-    const transports = await Transport.find(query).populate('location', 'name country');
-    res.status(200).json(transports);
+    const transports = await Transport.find(query).lean();
+    const locations = await Location.find().select('name country').lean();
+    const locMap = new Map(locations.map((l) => [String(l._id), l]));
+
+    const populated = transports.map((t) => ({
+      ...t,
+      location: t.location ? locMap.get(String(t.location)) || t.location : null,
+    }));
+
+    res.status(200).json(populated);
   } catch (error) {
     console.error('❌ Error fetching transports:', error.message);
     res.status(500).json({ message: 'Server error' });

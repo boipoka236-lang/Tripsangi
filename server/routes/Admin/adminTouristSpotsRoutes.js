@@ -2,6 +2,7 @@ import express from 'express';
 import { body, validationResult } from 'express-validator';
 import mongoose from 'mongoose';
 import TouristSpot from '../../models/TouristSpot.js';
+import Location from '../../models/Location.js';
 import { auth, verifyAdmin, optionalAuth } from '../../middleware/auth.js';
 
 const router = express.Router();
@@ -14,8 +15,18 @@ router.get('/', optionalAuth, async (req, res) => {
     const { locationId } = req.query;
     const query = locationId ? { location: locationId } : {};
 
-    const spots = await TouristSpot.find(query).populate('location', 'name country');
-    res.status(200).json(spots);
+    const [spots, locations] = await Promise.all([
+      TouristSpot.find(query).lean(),
+      Location.find().select('name country').lean(),
+    ]);
+    const locMap = new Map(locations.map((l) => [String(l._id), l]));
+
+    const populated = spots.map((s) => ({
+      ...s,
+      location: s.location ? locMap.get(String(s.location)) || { _id: String(s.location), name: String(s.location) } : { _id: '', name: '' },
+    }));
+
+    res.status(200).json(populated);
   } catch (error) {
     console.error('❌ Error fetching tourist spots:', error.message);
     res.status(500).json({ message: 'Server error' });
@@ -53,7 +64,7 @@ router.post(
     body('name').trim().notEmpty().withMessage('Name is required'),
     body('location').notEmpty().withMessage('Location is required'),
     body('description').trim().notEmpty().withMessage('Description is required'),
-    body('images').isArray({ min: 1 }).withMessage('At least one image URL is required'),
+    body('images').optional().isArray(),
     body('googleMapLink').optional().trim(),
     body('bestTime').optional().trim(),
     body('entryFee').optional().trim(),
@@ -64,10 +75,10 @@ router.post(
   async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ errors: errors.array() });
+      return res.status(400).json({ message: errors.array()[0]?.msg || 'Validation error', errors: errors.array() });
     }
 
-    const { location, googleMapLink, coordinates, ...data } = req.body;
+    const { location, googleMapLink, coordinates, images, ...data } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(location)) {
       return res.status(400).json({ message: 'Invalid location ID' });
@@ -75,23 +86,33 @@ router.post(
 
     try {
       const parsedCoords =
-        coordinates && typeof coordinates === 'object' && !Number.isNaN(Number(coordinates.lat))
+        coordinates &&
+        typeof coordinates === 'object' &&
+        coordinates.lat !== null &&
+        coordinates.lng !== null &&
+        coordinates.lat !== '' &&
+        coordinates.lng !== '' &&
+        !Number.isNaN(Number(coordinates.lat)) &&
+        !Number.isNaN(Number(coordinates.lng))
           ? { lat: Number(coordinates.lat), lng: Number(coordinates.lng) }
           : undefined;
 
+      const cleanImages = Array.isArray(images) ? images.filter(Boolean) : [];
+
       const spot = new TouristSpot({
         ...data,
+        images: cleanImages,
         location,
         coordinates: parsedCoords,
       });
 
       await spot.save();
 
-      const populatedSpot = await TouristSpot.findById(spot._id).populate(
-        'location',
-        'name country',
-      );
-      res.status(201).json(populatedSpot);
+      const locDoc = await Location.findById(location).select('name country').lean();
+      res.status(201).json({
+        ...spot.toObject(),
+        location: locDoc || { _id: location, name: '' },
+      });
     } catch (error) {
       console.error('❌ Error creating tourist spot:', error.message);
       res.status(500).json({ message: 'Server error', error: error.message });
