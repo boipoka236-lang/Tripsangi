@@ -25,12 +25,17 @@ router.get('/', auth, verifyAdmin, async (req, res) => {
 /* -------------------- CREATE LOCATION -------------------- */
 router.post('/', auth, verifyAdmin, async (req, res) => {
   try {
-    const newLocation = new Location(req.body);
+    const payload = { ...req.body };
+    if (!payload.googleMapsLink) {
+      const q = encodeURIComponent(`${payload.name || ''} ${payload.city || ''} ${payload.country || ''}`.trim());
+      payload.googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${q}`;
+    }
+    const newLocation = new Location(payload);
     const savedLocation = await newLocation.save();
     res.status(201).json(savedLocation);
   } catch (error) {
     console.error('❌ Error creating location:', error.message);
-    res.status(500).json({ message: 'Error creating location', error });
+    res.status(500).json({ message: 'Error creating location', error: error.message });
   }
 });
 

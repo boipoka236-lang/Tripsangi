@@ -54,7 +54,7 @@ router.post(
     body('location').notEmpty().withMessage('Location is required'),
     body('description').trim().notEmpty().withMessage('Description is required'),
     body('images').isArray({ min: 1 }).withMessage('At least one image URL is required'),
-    body('googleMapLink').trim().notEmpty().withMessage('Google Maps location is required'),
+    body('googleMapLink').optional().trim(),
     body('bestTime').optional().trim(),
     body('entryFee').optional().trim(),
     body('duration').optional().trim(),
@@ -67,17 +67,22 @@ router.post(
       return res.status(400).json({ errors: errors.array() });
     }
 
-    const { location, googleMapLink, ...data } = req.body;
+    const { location, googleMapLink, coordinates, ...data } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(location)) {
       return res.status(400).json({ message: 'Invalid location ID' });
     }
 
     try {
+      const parsedCoords =
+        coordinates && typeof coordinates === 'object' && !Number.isNaN(Number(coordinates.lat))
+          ? { lat: Number(coordinates.lat), lng: Number(coordinates.lng) }
+          : undefined;
+
       const spot = new TouristSpot({
         ...data,
         location,
-        coordinates: googleMapLink, // store Google Maps link/text
+        coordinates: parsedCoords,
       });
 
       await spot.save();

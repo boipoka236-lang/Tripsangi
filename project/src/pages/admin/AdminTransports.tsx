@@ -64,12 +64,18 @@ export default function AdminTransports() {
 
   /* ---------- FETCH ---------- */
 
+  const getAuthConfig = () => {
+    const token = localStorage.getItem('token');
+    return {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      withCredentials: true,
+    };
+  };
+
   const fetchTransports = async () => {
     try {
-      const res = await axios.get(`${API_BASE}/api/transports`, {
-        withCredentials: true,
-      });
-      setTransports(res.data);
+      const res = await axios.get(`${API_BASE}/api/admin/transport`, getAuthConfig());
+      setTransports(Array.isArray(res.data) ? res.data : []);
     } catch {
       toast.error('Failed to load transports');
     } finally {
@@ -106,14 +112,10 @@ export default function AdminTransports() {
 
     try {
       if (editing) {
-        await axios.put(`${API_BASE}/api/transports/${editing._id}`, payload, {
-          withCredentials: true,
-        });
+        await axios.put(`${API_BASE}/api/admin/transport/${editing._id}`, payload, getAuthConfig());
         toast.success('Transport updated');
       } else {
-        await axios.post(`${API_BASE}/api/transports`, payload, {
-          withCredentials: true,
-        });
+        await axios.post(`${API_BASE}/api/admin/transport`, payload, getAuthConfig());
         toast.success('Transport added');
       }
 
@@ -130,9 +132,7 @@ export default function AdminTransports() {
     if (!confirm('Delete this transport?')) return;
 
     try {
-      await axios.delete(`${API_BASE}/api/transports/${id}`, {
-        withCredentials: true,
-      });
+      await axios.delete(`${API_BASE}/api/admin/transport/${id}`, getAuthConfig());
       toast.success('Transport deleted');
       fetchTransports();
     } catch {

@@ -7,7 +7,7 @@ const locationSchema = new mongoose.Schema(
     city: { type: String, required: true },
     description: { type: String, required: true },
     images: [{ type: String, required: true }], // multiple images
-    googleMapsLink: { type: String, required: true },
+    googleMapsLink: { type: String, default: '' },
     coordinates: {
       lat: { type: Number },
       lng: { type: Number },
