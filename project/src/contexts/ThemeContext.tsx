@@ -14,7 +14,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const saved = localStorage.getItem('theme') as Theme | null;
       if (saved === 'dark' || saved === 'light') return saved;
-    } catch (e) {
+    } catch {
       // ignore
     }
     // default: use light
@@ -24,7 +24,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     try {
       localStorage.setItem('theme', theme);
-    } catch (e) {
+    } catch {
       // ignore
     }
 

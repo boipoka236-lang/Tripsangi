@@ -166,10 +166,11 @@ export default function LocationDetailPage() {
 
   useEffect(() => {
     setCurrentImageIndex(0);
-    if (!location || location.images.length < 2) return;
+    const images = location?.images ?? [];
+    if (images.length < 2) return;
 
     const imageTimer = window.setInterval(() => {
-      setCurrentImageIndex((current) => (current + 1) % location.images.length);
+      setCurrentImageIndex((current) => (current + 1) % images.length);
     }, 5000);
 
     return () => window.clearInterval(imageTimer);

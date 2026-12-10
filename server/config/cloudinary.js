@@ -8,12 +8,16 @@ import { fileURLToPath } from 'node:url';
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(serverDirectory, '../.env') });
 
+// `CLOUDINARY_CLOUD` is the deployment variable used by TripSangi. Keep the
+// Cloudinary SDK's conventional name as a backwards-compatible fallback.
+const cloudName = process.env.CLOUDINARY_CLOUD || process.env.CLOUDINARY_CLOUD_NAME;
+
 export const isCloudinaryConfigured = Boolean(
-  process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
+  cloudName && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
 );
 
 if (isCloudinaryConfigured) cloudinary.v2.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  cloud_name: cloudName,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });

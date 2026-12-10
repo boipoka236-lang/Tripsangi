@@ -22,6 +22,7 @@ import NearestHotelsPage from './pages/User/NearestHotelsPage';
 import HotelManagerDashboard from './pages/HotelManager/HotelManagerDashboard';
 import HotelOwnerDashboard from './pages/HotelOwner/HotelOwnerDashboard';
 import HotelOwnerRegistration from './pages/HotelOwner/HotelOwnerRegistration';
+import OwnerTouristSpotForm from './pages/HotelOwner/OwnerTouristSpotForm';
 import AcceptManagerInvitation from './pages/HotelOwner/AcceptManagerInvitation';
 import VehicleOwnerDashboard from './pages/VehicleOwner/VehicleOwnerDashboard';
 import PrivateRoute from './components/PrivateRoute';
@@ -43,7 +44,7 @@ import SuperAdminDashboard from './pages/admin/SuperAdminDashboard';
 
 function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <AuthProvider>
         <ThemeProvider>
           <div className='min-h-screen bg-white dark:bg-gray-900 transition-colors duration-200'>
@@ -74,7 +75,8 @@ function App() {
               <Route path='/hotel-manager/dashboard' element={<PrivateRoute allowedRoles={['hotel_manager']}><HotelManagerDashboard /></PrivateRoute>} />
               <Route path='/hotel-manager/invitations/accept' element={<AcceptManagerInvitation />} />
               <Route path='/hotel-owner/dashboard' element={<PrivateRoute allowedRoles={['hotel_owner']}><Navigate to='/hotel-owner/dashboard/home' replace /></PrivateRoute>} />
-              <Route path='/hotel-owner/dashboard/:section' element={<PrivateRoute allowedRoles={['hotel_owner']}><HotelOwnerDashboard /></PrivateRoute>} />
+              <Route path='/hotel-owner/dashboard/:section/:step?' element={<PrivateRoute allowedRoles={['hotel_owner']}><HotelOwnerDashboard /></PrivateRoute>} />
+              <Route path='/hotel-owner/tourist-spots/new' element={<PrivateRoute allowedRoles={['hotel_owner']}><OwnerTouristSpotForm /></PrivateRoute>} />
               <Route path='/vehicle-owner/dashboard' element={<PrivateRoute allowedRoles={['vehicle_owner']}><VehicleOwnerDashboard /></PrivateRoute>} />
               <Route path='/register/hotel-owner' element={<HotelOwnerRegistration />} />
 

@@ -36,7 +36,16 @@ interface HotelOwnerRecord {
   _id: string; name: string; email: string; role?: 'hotel_owner' | 'vehicle_owner'; vendorBusinessName?: string; vendorApplicationStatus?: string;
   vendorKycStatus?: string; vendorBankVerificationStatus?: string; razorpayLinkedAccountStatus?: string;
   vendorSettlementStatus?: string; isBlocked?: boolean; documentsStatus?: string;
+  bankVerification?: { status: string; accountNumberLast4?: string; reviewNote?: string };
   documents?: Array<{ _id: string; documentType: string; originalName: string; contentType: string }>;
+}
+
+interface OwnerBankReviewDetails {
+  status: string; accountHolderName: string; accountNumber: string; ifscCode: string; bankName: string; reviewNote?: string; updatedAt?: string;
+}
+
+interface OwnerVerificationEvent {
+  stage: string; action: string; status: string; reason?: string; createdAt: string; actor?: { name?: string; email?: string };
 }
 
 interface ManagerAssignmentRecord {
@@ -74,13 +83,30 @@ interface ModerationReview {
   user?: { name?: string; email?: string };
 }
 
+interface AdminHotelOrder {
+  _id: string;
+  orderType?: string;
+  user?: { name?: string };
+  hotel?: { name?: string; admin?: { name?: string }; manager?: { name?: string } };
+  admin?: { name?: string };
+  roomName?: string;
+  paymentMethod?: string;
+  paymentStatus?: string;
+  totalAmount?: number;
+  totalAmountPaise?: number;
+  totalPrice?: number;
+  status?: string;
+  refundAmountPaise?: number;
+  refundStatus?: string;
+}
+
 export default function SuperAdminDashboard() {
   const { user, loading: authLoading } = useAuth();
   const [tab, setTab] = useState<'admins' | 'users' | 'coupons' | 'orders' | 'hotels' | 'reviews' | 'finance' | 'hotelOwners'>('admins');
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [allUsers, setAllUsers] = useState<AdminUser[]>([]);
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
+  const [orders, setOrders] = useState<AdminHotelOrder[]>([]);
   const [hotels, setHotels] = useState<PlatformHotel[]>([]);
   const [eligibleHotelVendors, setEligibleHotelVendors] = useState<EligibleHotelVendor[]>([]);
   const [hotelOwners, setHotelOwners] = useState<HotelOwnerRecord[]>([]);
@@ -303,8 +329,9 @@ export default function SuperAdminDashboard() {
   };
 
   const reviewOwnerDocuments = async (owner: HotelOwnerRecord, status: 'verified' | 'rejected' | 'pending') => {
-    const note = window.prompt('Optional compliance review note:', '');
+    const note = window.prompt(status === 'rejected' ? 'Required rejection reason:' : 'Optional compliance review note:', '');
     if (note === null) return;
+    if (status === 'rejected' && !note.trim()) return toast.error('A rejection reason is required.');
     try {
       await axios.patch(`${API_BASE}/api/superadmin/hotel-owners/${owner._id}/compliance`, { status, note }, getHeaders());
       toast.success(`Owner documents marked ${status}.`);
@@ -312,6 +339,39 @@ export default function SuperAdminDashboard() {
       void loadOwnerManagerData();
     } catch (error) {
       toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not update compliance review.' : 'Could not update compliance review.');
+    }
+  };
+
+  const reviewOwnerBank = async (owner: HotelOwnerRecord, status: 'verified' | 'rejected') => {
+    const note = window.prompt(status === 'verified' ? 'Describe the bank verification check completed:' : 'Required rejection reason:', '');
+    if (note === null) return;
+    if (!note.trim()) return toast.error('A review note is required.');
+    try {
+      await axios.patch(`${API_BASE}/api/superadmin/hotel-owners/${owner._id}/bank-verification`, { status, note }, getHeaders());
+      toast.success(`Bank verification ${status}.`);
+      await loadOwnerManagerData();
+    } catch (error) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not update bank verification.' : 'Could not update bank verification.');
+    }
+  };
+
+  const loadOwnerBankDetails = async (owner: HotelOwnerRecord) => {
+    try {
+      const response = await axios.get<OwnerBankReviewDetails>(`${API_BASE}/api/superadmin/hotel-owners/${owner._id}/bank-verification/details`, getHeaders());
+      return response.data;
+    } catch (error) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not load protected bank details.' : 'Could not load protected bank details.');
+      throw error;
+    }
+  };
+
+  const loadOwnerVerificationHistory = async (owner: HotelOwnerRecord) => {
+    try {
+      const response = await axios.get<OwnerVerificationEvent[]>(`${API_BASE}/api/superadmin/hotel-owners/${owner._id}/verification-events`, getHeaders());
+      return response.data;
+    } catch (error) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not load verification history.' : 'Could not load verification history.');
+      throw error;
     }
   };
 
@@ -348,7 +408,7 @@ export default function SuperAdminDashboard() {
     }
   };
 
-  const refundHotelBooking = async (order: Record<string, unknown>) => {
+  const refundHotelBooking = async (order: AdminHotelOrder) => {
     const total = Number(order.totalAmountPaise) || Math.round(Number(order.totalPrice || 0) * 100);
     const answer = window.prompt(`Refund amount in rupees (remaining maximum ₹${(total - Number(order.refundAmountPaise || 0)) / 100}):`, String((total - Number(order.refundAmountPaise || 0)) / 100));
     if (answer === null) return;
@@ -387,8 +447,10 @@ export default function SuperAdminDashboard() {
       );
       toast.success('Default hotel commission updated');
       await loadData();
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Could not update commission');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Could not update commission'
+        : 'Could not update commission');
     }
   };
 
@@ -401,12 +463,12 @@ export default function SuperAdminDashboard() {
               <ShieldAlert className='h-4 w-4' />
               <span>Super Admin Control Center</span>
             </div>
-            <h1 className='text-3xl font-extrabold mt-1'>Platform Governance</h1>
+          <h1 className='mt-1 text-2xl font-extrabold sm:text-3xl'>Platform Governance</h1>
             <p className='text-purple-100 text-sm mt-1'>
               Manage admins, user roles, platform coupons, and revenue commissions.
             </p>
           </div>
-          <div className='grid grid-cols-3 gap-3 text-center'>
+          <div className='grid grid-cols-1 gap-3 text-center sm:grid-cols-3'>
             <div className='bg-white/15 rounded-xl px-4 py-2'>
               <p className='text-xs text-purple-100'>Orders</p>
               <p className='text-xl font-bold'>{orderStats.totalOrders}</p>
@@ -711,6 +773,9 @@ export default function SuperAdminDashboard() {
           onRetry={() => void loadOwnerManagerData()}
           onOpenDocument={(owner, document) => void downloadOwnerDocument(owner, document)}
           onReviewDocuments={(owner, status) => void reviewOwnerDocuments(owner, status)}
+          onReviewBank={(owner, status) => void reviewOwnerBank(owner, status)}
+          onLoadBankDetails={loadOwnerBankDetails}
+          onLoadHistory={loadOwnerVerificationHistory}
           onToggleOwner={(owner) => void setOwnerBlocked(owner)}
           onChangeRouteInput={changeRouteAccountInput}
           onVerifyRouteAccount={(owner) => void verifyOwnerRouteAccount(owner)}

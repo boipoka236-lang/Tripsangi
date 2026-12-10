@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { 
   MapPin, Star, Navigation, Hotel as HotelIcon, 
-  ArrowRight, Gem, Search, Crosshair, Filter, Bus, Phone
+  ArrowRight, Gem, Search, Crosshair, Bus, Phone
 } from 'lucide-react';
 
 // --- Types ---

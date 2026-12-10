@@ -86,7 +86,7 @@ function PlaceInput({
               : [];
           }),
         );
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) setSuggestions([]);
       } finally {
         if (!controller.signal.aborted) setSearching(false);
@@ -151,8 +151,14 @@ export default function TransportRoutePlanner() {
   );
 
   useEffect(() => {
-    const points = places.flatMap((place) => (place.point ? [place.point] : []));
-    if (points.length !== places.length || points.length < 2) {
+    const coordinateParts = routeKey.split(';');
+    const points = coordinateParts.flatMap((part): PlaceSuggestion[] => {
+      const [longitude, latitude] = part.split(',').map(Number);
+      return part && Number.isFinite(longitude) && Number.isFinite(latitude)
+        ? [{ label: '', lng: longitude, lat: latitude }]
+        : [];
+    });
+    if (points.length !== coordinateParts.length || points.length < 2) {
       setRoute(null);
       setError('Select each location from the suggestions to calculate the route.');
       return;
@@ -189,7 +195,7 @@ export default function TransportRoutePlanner() {
         ) {
           throw new Error('No route found for the selected locations');
         }
-        const geometry = data.routes[0].geometry.coordinates.flatMap((coordinate): [number, number][] =>
+        const geometry = data.routes[0].geometry.coordinates.flatMap((coordinate: unknown): [number, number][] =>
           Array.isArray(coordinate) && typeof coordinate[0] === 'number' && typeof coordinate[1] === 'number'
             ? [[coordinate[1], coordinate[0]]]
             : [],

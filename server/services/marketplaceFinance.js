@@ -1,7 +1,10 @@
 import HotelCommissionConfig from '../models/HotelCommissionConfig.js';
 import User from '../models/UserModel.js';
+import HotelOwnerCompliance from '../models/HotelOwnerCompliance.js';
+import HotelOwnerBankVerification from '../models/HotelOwnerBankVerification.js';
 import MarketplaceLedgerEntry from '../models/MarketplaceLedgerEntry.js';
 import { fetchRazorpayLinkedAccountReadiness } from './razorpay.js';
+import { isKycApproved } from './vendorVerificationWorkflow.js';
 
 const DEFAULT_COMMISSION_BPS = 1500;
 
@@ -12,13 +15,13 @@ export class VendorEligibilityError extends Error {
   }
 }
 
-export function getVendorPayoutReadiness(vendor, documentsStatus = 'not_submitted', routeEnabled = false, providerConfirmed = false) {
+export function getVendorPayoutReadiness(vendor, documentsStatus = 'not_submitted', routeEnabled = false, providerConfirmed = false, bankVerificationStatus = vendor?.vendorBankVerificationStatus) {
   const actions = [];
   const add = (message, ownerAction, adminAction) => actions.push({ message, ownerAction, adminAction });
   if (vendor?.isBlocked) add('Your TripSangi account is paused.', 'Contact TripSangi support.', 'Review and restore the owner account.');
   if (documentsStatus !== 'verified') add(documentsStatus === 'pending' ? 'Your verification documents are awaiting review.' : 'Verification documents have not been approved.', documentsStatus === 'rejected' ? 'Upload corrected identity and hotel business documents.' : documentsStatus === 'pending' ? 'Wait for the review; contact support if you need an update.' : 'Submit your identity and hotel business documents.', 'Review the submitted documents.');
   if (vendor?.vendorKycStatus !== 'verified') add('TripSangi has not completed your identity and business review.', 'Wait for the review, or upload corrected documents if they were rejected.', 'Complete or update the KYC review.');
-  if (vendor?.vendorBankVerificationStatus !== 'verified') add('Your payout bank setup is not verified yet.', 'Contact TripSangi support; do not send bank details by chat.', 'Verify the linked account settlement configuration with Razorpay.');
+  if (vendor?.vendorBankVerificationStatus !== 'verified' || (vendor?.role === 'hotel_owner' && bankVerificationStatus !== 'verified')) add('Your payout bank setup is not verified yet.', 'Submit bank details after KYC approval and wait for the admin bank review.', 'Review the bank submission and confirm it through the bank verification process.');
   if (vendor?.razorpayLinkedAccountStatus !== 'activated' || !/^acc_[A-Za-z0-9]+$/.test(vendor?.razorpayLinkedAccountId || '')) {
     const state = vendor?.razorpayLinkedAccountStatus || 'not_started';
     const message = state === 'needs_clarification' ? 'Razorpay needs more information for your linked account.'
@@ -66,6 +69,21 @@ export async function requireEligibleVendor(vendorId, role) {
   const vendor = await User.findById(vendorId).select('+razorpayLinkedAccountId +razorpayRouteProductId');
   if (!vendor || vendor.role !== role) throw new VendorEligibilityError('The service owner is not an eligible marketplace vendor');
   if (vendor.isBlocked) throw new VendorEligibilityError('This marketplace vendor account is blocked');
+  if (role === 'hotel_owner') {
+    const [compliance, bankVerification] = await Promise.all([
+      HotelOwnerCompliance.findOne({ owner: vendor._id }).select('documentsStatus').lean(),
+      HotelOwnerBankVerification.findOne({ owner: vendor._id }).select('status').lean(),
+    ]);
+    if (!isKycApproved(compliance?.documentsStatus)) {
+      throw new VendorEligibilityError('This hotel is not accepting online bookings because its KYC has not been approved by TripSangi.');
+    }
+    if (vendor.vendorBankVerificationStatus !== 'verified' || bankVerification?.status !== 'verified') {
+      throw new VendorEligibilityError('This hotel is temporarily unable to accept online bookings because its bank verification is still incomplete. Please try again after the owner completes verification.');
+    }
+  }
+  if (role === 'hotel_owner' && process.env.RAZORPAY_ROUTE_ENABLED !== 'true') {
+    throw new VendorEligibilityError('Online hotel checkout is paused because TripSangi Razorpay Route payouts are not enabled. Contact TripSangi support; the platform must enable Route after Razorpay approval.');
+  }
   if (
     vendor.razorpayLinkedAccountStatus !== 'activated' ||
     vendor.vendorKycStatus !== 'verified' ||
@@ -75,7 +93,7 @@ export async function requireEligibleVendor(vendorId, role) {
   ) {
     throw new VendorEligibilityError('This hotel is temporarily unable to accept online bookings because its payout setup is incomplete. Please choose another hotel or try again later.');
   }
-  if (process.env.RAZORPAY_ROUTE_ENABLED !== 'true') {
+  if (role !== 'hotel_owner' && process.env.RAZORPAY_ROUTE_ENABLED !== 'true') {
     throw new VendorEligibilityError('Razorpay Route payouts are paused by TripSangi. Contact platform support.');
   }
   const readiness = await fetchRazorpayLinkedAccountReadiness(vendor.razorpayLinkedAccountId, vendor.razorpayRouteProductId);

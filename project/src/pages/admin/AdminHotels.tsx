@@ -3,7 +3,9 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { Plus, Edit, Trash2, X, Hotel as HotelIcon, BedDouble, Navigation, Upload } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import { API_BASE } from '../../config/api';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface RoomCategory {
   _id: string;
@@ -29,6 +31,8 @@ interface AdminHotel {
 }
 
 export default function AdminHotels() {
+  const { user } = useAuth();
+  const ownerView = user?.role === 'hotel_owner';
   const getAuthHeader = () => ({
     headers: {
       Authorization: `Bearer ${localStorage.getItem('token')}`,
@@ -95,8 +99,8 @@ export default function AdminHotels() {
 
   useEffect(() => {
     fetchHotels();
-    fetchLocations();
-  }, [fetchHotels, fetchLocations]);
+    if (!ownerView) fetchLocations();
+  }, [fetchHotels, fetchLocations, ownerView]);
 
   const fetchHotelById = async (hotelId: string) => {
     try {
@@ -214,8 +218,10 @@ export default function AdminHotels() {
       }
       closeModal();
       fetchHotels();
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Save failed');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Save failed'
+        : 'Save failed');
     }
   };
 
@@ -292,21 +298,34 @@ export default function AdminHotels() {
       <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4'>
         <div>
           <h1 className='text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2'>
-            <HotelIcon className='text-blue-600' /> My Admin Hotels
+            <HotelIcon className='text-blue-600' /> {ownerView ? 'My Hotels' : 'Hotels'}
           </h1>
           <p className='text-sm text-gray-500 dark:text-gray-400'>
-            Add your hotels with JPG/PNG photos, Google Maps location, and all room categories.
+            {ownerView
+              ? 'Hotels connected to your owner account. Manage rooms and hotel details from your owner dashboard.'
+              : 'Manage hotels, photos, locations, and room categories.'}
           </p>
         </div>
-        <button
-          onClick={() => {
-            closeModal();
-            setOpen(true);
-          }}
-          className='inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-semibold shadow'
-        >
-          <Plus size={18} /> Add Hotel
-        </button>
+        {ownerView ? (
+          <div className='flex flex-wrap gap-2'>
+            <Link to='/hotel-owner/dashboard/hotels' className='inline-flex items-center gap-2 rounded-xl border border-gray-300 dark:border-gray-600 px-4 py-2.5 font-semibold text-gray-800 dark:text-gray-100'>
+              <HotelIcon size={18} /> Owner Dashboard
+            </Link>
+            <Link to='/hotel-owner/tourist-spots/new' className='inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 font-semibold text-white shadow hover:bg-blue-700'>
+              <Plus size={18} /> Add Tourist Spot
+            </Link>
+          </div>
+        ) : (
+          <button
+            onClick={() => {
+              closeModal();
+              setOpen(true);
+            }}
+            className='inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-semibold shadow'
+          >
+            <Plus size={18} /> Add Hotel
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -315,14 +334,17 @@ export default function AdminHotels() {
         <div className='bg-white dark:bg-gray-800 rounded-2xl p-10 text-center border border-gray-200 dark:border-gray-700'>
           <HotelIcon className='h-12 w-12 text-gray-400 mx-auto mb-3' />
           <p className='text-gray-700 dark:text-gray-300 font-semibold'>
-            No hotels found for your Admin account yet.
+            {ownerView ? 'No hotels are connected to your owner account yet.' : 'No hotels are assigned to your admin account yet.'}
           </p>
-          <button
-            onClick={() => setOpen(true)}
-            className='mt-4 px-5 py-2 rounded-xl bg-blue-600 text-white font-semibold'
-          >
-            Add Your First Hotel
-          </button>
+          {ownerView ? (
+            <Link to='/hotel-owner/dashboard/hotels' className='inline-flex mt-4 px-5 py-2 rounded-xl bg-blue-600 text-white font-semibold'>
+              Open Owner Dashboard
+            </Link>
+          ) : (
+            <button onClick={() => setOpen(true)} className='mt-4 px-5 py-2 rounded-xl bg-blue-600 text-white font-semibold'>
+              Add Your First Hotel
+            </button>
+          )}
         </div>
       ) : (
         <div className='grid sm:grid-cols-2 lg:grid-cols-3 gap-6'>
@@ -352,13 +374,15 @@ export default function AdminHotels() {
                         <BedDouble className='h-3.5 w-3.5 text-blue-500' />
                         Rooms ({h.rooms?.length || 0})
                       </span>
-                      <button
-                        type='button'
-                        onClick={() => setRoomModalHotel(h)}
-                        className='text-blue-600 dark:text-blue-400 font-semibold hover:underline'
-                      >
-                        + Add Room Category
-                      </button>
+                      {!ownerView && (
+                        <button
+                          type='button'
+                          onClick={() => setRoomModalHotel(h)}
+                          className='text-blue-600 dark:text-blue-400 font-semibold hover:underline'
+                        >
+                          + Add Room Category
+                        </button>
+                      )}
                     </div>
                     {h.rooms && h.rooms.length > 0 && (
                       <div className='flex flex-wrap gap-1.5'>
@@ -368,13 +392,16 @@ export default function AdminHotels() {
                             className='inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[11px] text-gray-800 dark:text-gray-200'
                           >
                             {r.type}: {r.name} (₹{r.price} • {r.availableRooms} free)
-                            <button
-                              type='button'
-                              onClick={() => handleDeleteRoomCategory(h._id, r._id)}
-                              className='text-red-500 font-bold ml-1'
-                            >
-                              ×
-                            </button>
+                            {!ownerView && (
+                              <button
+                                type='button'
+                                onClick={() => handleDeleteRoomCategory(h._id, r._id)}
+                                className='text-red-500 font-bold ml-1'
+                                aria-label={`Remove ${r.name} room category`}
+                              >
+                                ×
+                              </button>
+                            )}
                           </span>
                         ))}
                       </div>
@@ -395,14 +422,16 @@ export default function AdminHotels() {
                   ) : (
                     <span />
                   )}
-                  <div className='flex gap-3'>
-                    <button onClick={() => fetchHotelById(h._id)} className='text-blue-600 p-1'>
-                      <Edit size={18} />
-                    </button>
-                    <button onClick={() => removeHotel(h._id)} className='text-red-600 p-1'>
-                      <Trash2 size={18} />
-                    </button>
-                  </div>
+                  {!ownerView && (
+                    <div className='flex gap-3'>
+                      <button onClick={() => fetchHotelById(h._id)} className='text-blue-600 p-1' aria-label={`Edit ${h.name}`}>
+                        <Edit size={18} />
+                      </button>
+                      <button onClick={() => removeHotel(h._id)} className='text-red-600 p-1' aria-label={`Delete ${h.name}`}>
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>

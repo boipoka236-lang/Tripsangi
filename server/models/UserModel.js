@@ -111,6 +111,8 @@ const userSchema = new mongoose.Schema(
     phoneVerifiedAt: { type: Date },
     razorpayLinkedAccountId: { type: String, default: '', select: false },
     razorpayRouteProductId: { type: String, default: '', select: false },
+    razorpayRouteStakeholderId: { type: String, default: '', select: false },
+    razorpayRouteOnboardingLockUntil: { type: Date, select: false },
     razorpayLinkedAccountStatus: {
       type: String,
       enum: ['not_started', 'submitted', 'needs_clarification', 'under_review', 'activated', 'rejected', 'suspended'],

@@ -44,6 +44,7 @@ const Signup = () => {
     email: '',
     phone: '',
     password: '',
+    role: 'user',
     gender: '',
     age: '',
     dateOfBirth: '',

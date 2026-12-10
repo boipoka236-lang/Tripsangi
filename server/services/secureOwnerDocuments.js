@@ -16,19 +16,47 @@ function encryptionKey() {
 }
 
 export function encryptOwnerPan(pan) {
+  return encryptOwnerField(pan);
+}
+
+export function encryptOwnerField(value) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(pan, 'utf8'), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(String(value), 'utf8'), cipher.final()]);
   return [iv.toString('hex'), cipher.getAuthTag().toString('hex'), encrypted.toString('hex')].join(':');
+}
+
+export function decryptOwnerField(value) {
+  const [ivHex, tagHex, dataHex] = String(value || '').split(':');
+  if (!ivHex || !tagHex || !dataHex) throw new Error('Encrypted owner field is invalid.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
 }
 
 export function maskEncryptedOwnerPan(encryptedPan) {
   const [ivHex, tagHex, dataHex] = String(encryptedPan || '').split(':');
   if (!ivHex || !tagHex || !dataHex) return '';
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivHex, 'hex'));
-  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-  const pan = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
+  const pan = decryptOwnerField(encryptedPan);
   return `••••••${pan.slice(-4)}`;
+}
+
+export function encryptOwnerDocumentBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer)) throw new Error('Document data must be a buffer.');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(buffer), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return Buffer.concat([iv, authTag, encrypted]);
+}
+
+export function decryptOwnerDocumentBuffer(encrypted) {
+  if (!Buffer.isBuffer(encrypted) || encrypted.length < 28) throw new Error('Encrypted document data is invalid.');
+  const iv = encrypted.subarray(0, 12);
+  const authTag = encrypted.subarray(12, 28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]);
 }
 
 export async function storeOwnerDocument(ownerId, file, documentType) {
@@ -42,9 +70,7 @@ export async function storeOwnerDocument(ownerId, file, documentType) {
         ? file.buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
         : false;
   if (!validSignature) throw new Error('Document content does not match its file type.');
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const ciphertext = Buffer.concat([iv, cipher.getAuthTag(), cipher.update(file.buffer), cipher.final()]);
+  const ciphertext = encryptOwnerDocumentBuffer(file.buffer);
   const uploadStream = bucket().openUploadStream(`${crypto.randomUUID()}.encrypted`, {
     metadata: { ownerId: String(ownerId), documentType, encryption: 'aes-256-gcm', originalName: String(file.originalname || 'document').slice(0, 180), contentType: file.mimetype },
   });
@@ -59,11 +85,7 @@ export async function readOwnerDocument(fileId) {
     const chunks = [];
     bucket().openDownloadStream(file._id).on('data', (chunk) => chunks.push(chunk)).on('error', reject).on('end', () => resolve(Buffer.concat(chunks)));
   });
-  const iv = encrypted.subarray(0, 12);
-  const authTag = encrypted.subarray(12, 28);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), iv);
-  decipher.setAuthTag(authTag);
-  return { buffer: Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]), contentType: file.metadata.contentType, filename: file.metadata.originalName };
+  return { buffer: decryptOwnerDocumentBuffer(encrypted), contentType: file.metadata.contentType, filename: file.metadata.originalName };
 }
 
 export async function deleteOwnerDocuments(fileIds) {

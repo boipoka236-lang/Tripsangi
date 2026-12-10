@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import axios from 'axios';
 import {
   Plane,
@@ -15,6 +15,9 @@ import {
 
 import { API_BASE } from '../../config/api';
 const API_BASE_URL = `${API_BASE}/api`;
+
+const getLocationName = (location: Hotel['location']): string =>
+  typeof location === 'string' ? location : location?.name || '';
 
 interface Transport {
   id: string;
@@ -34,7 +37,7 @@ interface Hotel {
   price: string;
   rating: number;
   description: string;
-  location: string;
+  location: string | { name?: string };
   bestTime: string;
   entryFee: string;
   duration: string;
@@ -69,7 +72,7 @@ function getIcon(type: string) {
     case 'ship':
       return Ship;
     case 'boat':
-      return Boat;
+      return Ship;
     default:
       return Car;
   }
@@ -120,7 +123,7 @@ export default function TransportHotelsPage() {
   );
 
   const filteredHotels = hotels.filter((h) =>
-    h.location?.toLowerCase().includes(searchLocation.toLowerCase()),
+    getLocationName(h.location).toLowerCase().includes(searchLocation.toLowerCase()),
   );
 
   return (
@@ -268,8 +271,8 @@ export default function TransportHotelsPage() {
             >
               <option value=''>All Locations</option>
               {hotels.map((hotel) => (
-                <option key={hotel._id} value={hotel.location?.name}>
-                  {hotel.location?.name}
+                <option key={hotel._id} value={getLocationName(hotel.location)}>
+                  {getLocationName(hotel.location)}
                 </option>
               ))}
             </select>
@@ -288,7 +291,7 @@ export default function TransportHotelsPage() {
                     </div>
                   </div>
                   <p className='text-gray-600 mb-4'>{hotel.description}</p>
-                  <div className='text-sm text-gray-500 mb-2'>Location: {hotel.location?.name}</div>
+                  <div className='text-sm text-gray-500 mb-2'>Location: {getLocationName(hotel.location)}</div>
 
                   {/* New section for bestTime, entryFee, duration */}
                   <div className='grid grid-cols-1 sm:grid-cols-3 text-sm text-gray-700 gap-4 mb-4'>

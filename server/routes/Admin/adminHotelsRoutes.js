@@ -3,19 +3,26 @@ import { auth, verifyHotelOwner } from '../../middleware/auth.js';
 import Hotel from '../../models/hotel.js';
 import Location from '../../models/Location.js';
 import { uploadHotelImages } from '../../middleware/hotelUploadMiddleware.js';
+import { hotelOwnerQuery, isHotelOwner } from '../../services/hotelAccess.js';
 
 const router = express.Router();
+
+const adminMutationOnly = (req, res, next) => {
+  if (!['admin', 'superadmin'].includes(req.user?.role)) {
+    return res.status(403).json({ message: 'Use the Hotel Owner dashboard to change your hotel.' });
+  }
+  return next();
+};
 
 /* ==================== GET ALL HOTELS ==================== */
 router.get('/', auth, verifyHotelOwner, async (req, res) => {
   try {
     const { locationId } = req.query;
-    const query = locationId ? { location: locationId } : {};
-
-    // Normal admin can only see their own hotels; superadmin sees all
-    if (req.user.role !== 'superadmin') {
-      query.admin = req.user.userId;
-    }
+    const filters = [];
+    if (locationId) filters.push({ $or: [{ location: locationId }, { locationId }] });
+    if (req.user.role === 'hotel_owner') filters.push(hotelOwnerQuery(req.user.userId));
+    else if (req.user.role !== 'superadmin') filters.push({ admin: req.user.userId });
+    const query = filters.length ? { $and: filters } : {};
 
     const hotels = await Hotel.find(query).sort({ createdAt: -1 });
     res.status(200).json(hotels);
@@ -31,7 +38,9 @@ router.get('/:id', auth, verifyHotelOwner, async (req, res) => {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    if (req.user.role !== 'superadmin' && hotel.admin?.toString() !== req.user.userId) {
+    const authorized = req.user.role === 'superadmin' ||
+      (req.user.role === 'hotel_owner' ? isHotelOwner(hotel, req.user.userId) : hotel.admin?.toString() === req.user.userId);
+    if (!authorized) {
       return res.status(403).json({ message: 'Not authorized to access this hotel' });
     }
 
@@ -43,7 +52,7 @@ router.get('/:id', auth, verifyHotelOwner, async (req, res) => {
 });
 
 /* ==================== CREATE HOTEL ==================== */
-router.post('/', auth, verifyHotelOwner, async (req, res) => {
+router.post('/', auth, verifyHotelOwner, adminMutationOnly, async (req, res) => {
   try {
     const payload = {
       ...req.body,
@@ -69,7 +78,7 @@ router.post('/', auth, verifyHotelOwner, async (req, res) => {
 });
 
 /* ==================== UPDATE HOTEL ==================== */
-router.put('/:id', auth, verifyHotelOwner, async (req, res) => {
+router.put('/:id', auth, verifyHotelOwner, adminMutationOnly, async (req, res) => {
   try {
     const existing = await Hotel.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Hotel not found' });
@@ -97,7 +106,7 @@ router.put('/:id', auth, verifyHotelOwner, async (req, res) => {
 });
 
 /* ==================== DELETE HOTEL ==================== */
-router.delete('/:id', auth, verifyHotelOwner, async (req, res) => {
+router.delete('/:id', auth, verifyHotelOwner, adminMutationOnly, async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
@@ -136,7 +145,7 @@ const requireHotelOwnership = async (req, res, next) => {
   }
 };
 
-router.post('/:hotelId/images', auth, verifyHotelOwner, requireHotelOwnership, uploadHotelImages, async (req, res) => {
+router.post('/:hotelId/images', auth, verifyHotelOwner, adminMutationOnly, requireHotelOwnership, uploadHotelImages, async (req, res) => {
   try {
     const images = Array.isArray(req.files) ? req.files.map((file) => file.path).filter(Boolean) : [];
     if (images.length === 0) return res.status(400).json({ message: 'Choose at least one hotel image' });
@@ -149,7 +158,7 @@ router.post('/:hotelId/images', auth, verifyHotelOwner, requireHotelOwnership, u
   }
 });
 
-router.post('/:hotelId/rooms', auth, verifyHotelOwner, requireHotelOwnership, async (req, res) => {
+router.post('/:hotelId/rooms', auth, verifyHotelOwner, adminMutationOnly, requireHotelOwnership, async (req, res) => {
   try {
     const hotel = req.hotel;
     const roomNumbers = Array.isArray(req.body.roomNumbers)
@@ -175,7 +184,7 @@ router.post('/:hotelId/rooms', auth, verifyHotelOwner, requireHotelOwnership, as
 });
 
 /* ==================== UPDATE ROOM ==================== */
-router.put('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, requireHotelOwnership, async (req, res) => {
+router.put('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, adminMutationOnly, requireHotelOwnership, async (req, res) => {
   try {
     const hotel = req.hotel;
 
@@ -196,7 +205,7 @@ router.put('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, requireHotelOwners
 });
 
 /* ==================== DELETE ROOM ==================== */
-router.delete('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, requireHotelOwnership, async (req, res) => {
+router.delete('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, adminMutationOnly, requireHotelOwnership, async (req, res) => {
   try {
     const hotel = req.hotel;
 
@@ -214,7 +223,7 @@ router.delete('/:hotelId/rooms/:roomId', auth, verifyHotelOwner, requireHotelOwn
 });
 
 /* ==================== UPDATE ROOM AVAILABILITY ==================== */
-router.patch('/:hotelId/rooms/:roomId/availability', auth, verifyHotelOwner, requireHotelOwnership, async (req, res) => {
+router.patch('/:hotelId/rooms/:roomId/availability', auth, verifyHotelOwner, adminMutationOnly, requireHotelOwnership, async (req, res) => {
   try {
     const { availableRooms } = req.body;
 

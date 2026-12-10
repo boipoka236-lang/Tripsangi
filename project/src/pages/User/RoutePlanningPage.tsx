@@ -6,7 +6,7 @@ import {
   Calendar,
   Plus,
   Trash2,
-  Map,
+  Map as MapIcon,
   Sparkles,
   Loader2,
   Hotel,
@@ -19,6 +19,12 @@ import {
 import { API_BASE } from '../../config/api';
 
 interface PlaceSuggestion {
+  name: string;
+  city?: string;
+  country?: string;
+}
+
+interface LocationRecord {
   name: string;
   city?: string;
   country?: string;
@@ -88,11 +94,11 @@ export default function RoutePlanningPage() {
 
   useEffect(() => {
     axios
-      .get(`${API_BASE}/api/locations`)
+      .get<LocationRecord[]>(`${API_BASE}/api/locations`)
       .then((res) => {
         if (Array.isArray(res.data) && res.data.length > 0) {
           const merged = [
-            ...res.data.map((l: any) => ({
+            ...res.data.map((l) => ({
               name: l.name,
               city: l.city,
               country: l.country,
@@ -100,7 +106,9 @@ export default function RoutePlanningPage() {
             ...FALLBACK_PLACES,
           ];
           const unique = Array.from(
-            new Map(merged.map((p) => [p.name.toLowerCase(), p])).values(),
+            new globalThis.Map<string, PlaceSuggestion>(
+              merged.map((place): [string, PlaceSuggestion] => [place.name.toLowerCase(), place]),
+            ).values(),
           );
           setPlaceSuggestions(unique);
         }
@@ -140,8 +148,10 @@ export default function RoutePlanningPage() {
       });
       setAiPlan(res.data);
       toast.success('AI calculated your actual trip budget & route!');
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to generate AI plan');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Failed to generate AI plan'
+        : 'Failed to generate AI plan');
     } finally {
       setLoading(false);
     }
@@ -156,7 +166,7 @@ export default function RoutePlanningPage() {
             <Sparkles className='h-3.5 w-3.5' />
             AI Budget & Route Engine
           </div>
-          <h1 className='text-4xl font-bold text-gray-900 dark:text-white mb-3'>
+          <h1 className='text-3xl font-bold text-gray-900 dark:text-white mb-3 sm:text-4xl'>
             Plan Your <span className='text-blue-600'>Dream Trip</span>
           </h1>
           <p className='text-gray-600 dark:text-gray-300'>
@@ -170,7 +180,7 @@ export default function RoutePlanningPage() {
         <div className='lg:col-span-1'>
           <div className='bg-white dark:bg-[#061122] p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 sticky top-20'>
             <h2 className='text-xl font-bold text-gray-900 dark:text-white mb-6 flex items-center gap-2'>
-              <Map className='h-5 w-5 text-blue-600' /> Trip Details
+              <MapIcon className='h-5 w-5 text-blue-600' /> Trip Details
             </h2>
 
             <form onSubmit={handleGenerate} className='space-y-5'>

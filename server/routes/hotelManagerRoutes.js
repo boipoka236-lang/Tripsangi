@@ -30,6 +30,35 @@ const canManageHotel = async (hotel, user) => {
 router.use(auth, verifyHotelManager);
 
 /* ==================== GET MY HOTELS ==================== */
+router.get('/hotels/:id/availability', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const checkIn = new Date(`${req.query.checkInDate}T00:00:00.000Z`);
+    const checkOut = new Date(`${req.query.checkOutDate}T00:00:00.000Z`);
+    if (!Number.isFinite(checkIn.getTime()) || !Number.isFinite(checkOut.getTime()) || checkOut <= checkIn) {
+      return res.status(400).json({ message: 'Choose a valid check-in and check-out date.' });
+    }
+    const hotel = await Hotel.findById(id);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found.' });
+    if (!await canManageHotel(hotel, req.user)) return res.status(403).json({ message: 'Not authorized to view this hotel inventory.' });
+    const categories = (hotel.rooms ?? []).map((category) => {
+      const units = category.physicalRooms ?? [];
+      const reservedIds = new Set((category.reservations ?? []).filter((reservation) =>
+        (reservation.status === 'confirmed' || (reservation.status === 'pending' && (!reservation.expiresAt || reservation.expiresAt > new Date()))) && reservation.checkInDate < checkOut && reservation.checkOutDate > checkIn
+      ).flatMap((reservation) => reservation.unitIds ?? []));
+      const eligible = units.filter((unit) => isSellablePhysicalRoom(unit));
+      const booked = eligible.filter((unit) => reservedIds.has(String(unit._id)));
+      const available = eligible.filter((unit) => !reservedIds.has(String(unit._id)));
+      const maintenance = units.filter((unit) => ['maintenance', 'blocked'].includes(unit.status) || unit.awaitingHousekeeping || !['clean', 'inspected', undefined].includes(unit.housekeepingStatus));
+      return { id: String(category._id), name: category.name, type: category.type, price: category.price, images: category.images ?? [], total: units.length, available: category.availabilityStatus === 'available' || !category.availabilityStatus ? available.length : 0, booked: booked.length, maintenance: maintenance.length, rooms: units.map((unit) => ({ id: String(unit._id), roomNumber: unit.roomNumber, status: reservedIds.has(String(unit._id)) ? 'booked' : unit.status, available: !reservedIds.has(String(unit._id)) && isSellablePhysicalRoom(unit), image: unit.image ?? '' })) };
+    });
+    res.json({ hotel: { id: String(hotel._id), name: hotel.name, location: hotel.location }, summary: { total: categories.reduce((n, c) => n + c.total, 0), available: categories.reduce((n, c) => n + c.available, 0), booked: categories.reduce((n, c) => n + c.booked, 0), maintenance: categories.reduce((n, c) => n + c.maintenance, 0) }, categories });
+  } catch (error) {
+    console.error('Manager availability lookup failed:', error.message);
+    res.status(500).json({ message: 'Could not load room availability.' });
+  }
+});
+
 router.get('/hotels', async (req, res) => {
   try {
     let hotels;

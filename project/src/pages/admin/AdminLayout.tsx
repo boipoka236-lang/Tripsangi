@@ -32,6 +32,12 @@ export default function AdminLayout() {
     return <Navigate to='/login' replace />;
   }
 
+  // The admin dashboard has admin-only statistics. Hotel owners start in the
+  // hotel list, where the API returns only hotels assigned to their account.
+  if (user.role === 'hotel_owner' && window.location.pathname === '/admin') {
+    return <Navigate to='/admin/hotels' replace />;
+  }
+
   const sidebarContent = (
     <>
       <div className='p-6 text-xl font-bold border-b border-gray-700 flex items-center justify-between'>

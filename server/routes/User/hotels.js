@@ -130,7 +130,10 @@ router.get('/:id/availability', async (req, res) => {
 
     const now = new Date();
     const rooms = hotel.rooms.map((room) => {
-      const physicalCapacity = room.physicalRooms?.length
+      const categoryIsBookable = room.availabilityStatus === undefined || room.availabilityStatus === null || room.availabilityStatus === 'available';
+      const physicalCapacity = !categoryIsBookable
+        ? 0
+        : room.physicalRooms?.length
         ? room.physicalRooms.filter(isSellablePhysicalRoom).length
         : room.totalRooms ?? room.availableRooms ?? 0;
       const reserved = (room.reservations ?? []).filter(

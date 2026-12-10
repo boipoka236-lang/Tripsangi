@@ -1,9 +1,28 @@
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 import { Plus, Trash2, MapPin, Image as ImageIcon } from 'lucide-react'; // icons for better UI
+import { API_BASE } from '../../config/api';
+
+interface TouristSpotForm {
+  name: string;
+  location: string;
+  description: string;
+  bestTime: string;
+  entryFee: string;
+  duration: string;
+  price: string;
+  images: string[];
+}
+
+interface LocationOption {
+  _id: string;
+  name: string;
+}
 
 const AddTouristSpot = () => {
   const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState({
+  const [locations, setLocations] = useState<LocationOption[]>([]);
+  const [formData, setFormData] = useState<TouristSpotForm>({
     name: '',
     location: '',
     description: '',
@@ -14,13 +33,29 @@ const AddTouristSpot = () => {
     images: [''], // Start with one empty string for the first image URL
   });
 
+  useEffect(() => {
+    const loadLocations = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/locations`);
+        if (!response.ok) throw new Error('Could not load locations');
+        const data: unknown = await response.json();
+        setLocations(Array.isArray(data) ? data.filter((item): item is LocationOption =>
+          typeof item === 'object' && item !== null && '_id' in item && typeof item._id === 'string' && 'name' in item && typeof item.name === 'string',
+        ) : []);
+      } catch (error) {
+        console.error('Could not load tourist spot locations:', error);
+      }
+    };
+    void loadLocations();
+  }, []);
+
   // Handle standard text inputs
-  const handleChange = (e) => {
+  const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   // Handle dynamic image URL inputs
-  const handleImageChange = (index, value) => {
+  const handleImageChange = (index: number, value: string) => {
     const updatedImages = [...formData.images];
     updatedImages[index] = value;
     setFormData({ ...formData, images: updatedImages });
@@ -30,13 +65,13 @@ const AddTouristSpot = () => {
     setFormData({ ...formData, images: [...formData.images, ''] });
   };
 
-  const removeImageField = (index) => {
+  const removeImageField = (index: number) => {
     const updatedImages = formData.images.filter((_, i) => i !== index);
     setFormData({ ...formData, images: updatedImages });
   };
 
   // Handle Form Submission
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
 
@@ -47,10 +82,11 @@ const AddTouristSpot = () => {
         images: formData.images.filter((url) => url.trim() !== ''),
       };
 
-      const response = await fetch('{}/tourist-spots', {
+      const response = await fetch(`${API_BASE}/api/admin/tourist-spots`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
         },
         body: JSON.stringify(payload),
       });
@@ -109,15 +145,17 @@ const AddTouristSpot = () => {
                 <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3'>
                   <MapPin className='h-5 w-5 text-gray-400' />
                 </div>
-                <input
-                  type='text'
+                <select
                   name='location'
                   required
                   value={formData.location}
                   onChange={handleChange}
-                  placeholder='e.g. Arizona, USA'
-                  className='block w-full rounded-md border border-gray-300 pl-10 py-2 focus:border-indigo-500 focus:outline-none focus:ring-indigo-500'
-                />
+                  disabled={locations.length === 0}
+                  className='block w-full rounded-md border border-gray-300 bg-white py-2 pl-10 pr-3 focus:border-indigo-500 focus:outline-none focus:ring-indigo-500'
+                >
+                  <option value=''>Select a location</option>
+                  {locations.map((location) => <option key={location._id} value={location._id}>{location.name}</option>)}
+                </select>
               </div>
             </div>
 

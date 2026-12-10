@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { MapPin, Search, ExternalLink, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { MapPin, Search, ExternalLink, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -73,22 +73,6 @@ export default function LocationsPage() {
         ? loc.images
         : [loc.image || 'https://via.placeholder.com/400x300'];
     return images;
-  };
-
-  const handlePrevImage = (locId: string, totalImages: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setCurrentImageIndex((prev) => ({
-      ...prev,
-      [locId]: (prev[locId] || 0) === 0 ? totalImages - 1 : (prev[locId] || 0) - 1,
-    }));
-  };
-
-  const handleNextImage = (locId: string, totalImages: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setCurrentImageIndex((prev) => ({
-      ...prev,
-      [locId]: ((prev[locId] || 0) + 1) % totalImages,
-    }));
   };
 
   const handleMouseEnter = (locId: string, totalImages: number) => {

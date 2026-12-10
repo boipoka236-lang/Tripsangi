@@ -47,3 +47,26 @@ export const uploadHotelImages = (req, res, next) => {
     return next();
   });
 };
+
+export const uploadSingleHotelImage = (req, res, next) => {
+  if (!isCloudinaryConfigured) {
+    return res.status(503).json({ message: 'Hotel photo storage is not configured on the server.' });
+  }
+  hotelUpload.single('image')(req, res, (error) => {
+    if (error) {
+      const isFileValidationError = error.code === 'LIMIT_FILE_SIZE' || error.code === 'LIMIT_FILE_COUNT' || error.code === 'LIMIT_UNEXPECTED_FILE' || error.message === 'Only JPG, PNG, and WebP images are allowed';
+      console.error('Hotel room image upload failed:', {
+        name: error.name,
+        code: error.code,
+        providerCode: error.http_code,
+        message: error.message,
+      });
+      return res.status(isFileValidationError ? 400 : 502).json({
+        message: isFileValidationError
+          ? error.message || 'Choose one JPG, PNG or WebP photo, no larger than 5 MB.'
+          : 'The photo storage service could not save this image. Please try again.',
+      });
+    }
+    return next();
+  });
+};

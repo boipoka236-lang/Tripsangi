@@ -1,10 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { MapPin, Clock, Navigation } from 'lucide-react';
 
 import { API_BASE } from '../config/api';
 
+interface TouristSpot {
+  _id: string;
+  name: string;
+  image?: string;
+  location?: string | { name?: string };
+  duration?: string | number;
+  distance?: string | number;
+  bestTime?: string;
+}
+
+const isTouristSpot = (value: unknown): value is TouristSpot =>
+  typeof value === 'object' && value !== null &&
+  '_id' in value && typeof value._id === 'string' &&
+  'name' in value && typeof value.name === 'string';
+
+const getLocationName = (location: TouristSpot['location']): string =>
+  typeof location === 'string' ? location : location?.name || '';
+
 export default function RoutePlanningPage() {
-  const [touristSpots, setTouristSpots] = useState([]);
+  const [touristSpots, setTouristSpots] = useState<TouristSpot[]>([]);
   const [selectedSpots, setSelectedSpots] = useState<string[]>([]);
   const [locationFilter, setLocationFilter] = useState('');
   const [locations, setLocations] = useState<string[]>([]);
@@ -14,13 +32,14 @@ export default function RoutePlanningPage() {
     const fetchLocations = async () => {
       try {
         const res = await fetch(`${API_BASE}/api/tourist-spots`);
-        const data = await res.json();
+        const responseData: unknown = await res.json();
+        const spots = Array.isArray(responseData) ? responseData.filter(isTouristSpot) : [];
 
         const uniqueLocations = Array.from(
           new Set(
-            data
-              .map((spot) => spot.location?.name || spot.location || '')
-              .filter((loc) => loc !== ''),
+            spots
+              .map((spot) => getLocationName(spot.location))
+              .filter((location) => location !== ''),
           ),
         );
 
@@ -42,11 +61,12 @@ export default function RoutePlanningPage() {
           : `${API_BASE}/api/tourist-spots`;
 
         const res = await fetch(url);
-        const data = await res.json();
+        const responseData: unknown = await res.json();
+        const data = Array.isArray(responseData) ? responseData.filter(isTouristSpot) : [];
 
         setTouristSpots(data);
         // Optionally auto-select all spots
-         setSelectedSpots(data.map((spot) => spot._id));
+        setSelectedSpots(data.map((spot) => spot._id));
       } catch (err) {
         console.error('Failed to fetch tourist spots:', err);
       }
@@ -108,14 +128,14 @@ export default function RoutePlanningPage() {
                   selectedSpots.includes(spot._id) ? 'ring-2 ring-blue-500' : ''
                 }`}
               >
-                <div className='flex flex-col md:flex-row'>
+              <div className='flex flex-col sm:flex-row'>
                   <img
                     src={spot.image}
                     alt={spot.name}
                     className='w-full md:w-48 h-48 object-cover'
                   />
                   <div className='p-6 flex-1'>
-                    <div className='flex justify-between items-start'>
+                    <div className='flex flex-col items-start gap-3 sm:flex-row sm:justify-between'>
                       <h3 className='text-xl font-semibold text-gray-900'>{spot.name}</h3>
                       <button
                         onClick={() => toggleSpot(spot._id)}
@@ -151,7 +171,7 @@ export default function RoutePlanningPage() {
 
         {/* Route Summary */}
         <div className='lg:col-span-1'>
-          <div className='bg-white rounded-xl shadow-lg p-6 sticky top-8'>
+          <div className='rounded-xl bg-white p-6 shadow-lg lg:sticky lg:top-8'>
             <h3 className='text-xl font-semibold mb-4'>Your Route</h3>
             {selectedSpots.length === 0 ? (
               <p className='text-gray-600'>Select places to create your route</p>

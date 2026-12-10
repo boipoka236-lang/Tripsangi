@@ -4,7 +4,7 @@ import { auth as protect } from '../../middleware/auth.js';
 
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import upload from '../../middleware/uploadMiddleware.js'; // multer + cloudinary
+import { uploadCloudinaryImage } from '../../middleware/uploadMiddleware.js';
 import Memory from '../../models/Memory.js';
 
 const router = express.Router();
@@ -62,9 +62,9 @@ router.get('/profile', protect, async (req, res) => {
 });
 
 /* -------------------- UPLOAD PROFILE PHOTO -------------------- */
-router.put('/upload-profile-photo', protect, upload.single('photo'), async (req, res) => {
+router.put('/upload-profile-photo', protect, uploadCloudinaryImage('photo'), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ message: 'Choose a JPG or PNG image smaller than 5 MB.' });
+    if (!req.file) return res.status(400).json({ message: 'Choose a JPG, PNG or WebP image smaller than 5 MB.' });
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -81,7 +81,7 @@ router.put('/upload-profile-photo', protect, upload.single('photo'), async (req,
 /* -------------------- MEMORY SHARING -------------------- */
 
 // Create a new memory (text + optional image) for a place
-router.post('/memory', protect, upload.single('image'), async (req, res) => {
+router.post('/memory', protect, uploadCloudinaryImage('image'), async (req, res) => {
   try {
     const { placeId, text } = req.body;
 

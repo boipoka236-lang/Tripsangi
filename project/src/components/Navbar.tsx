@@ -42,7 +42,7 @@ export default function Navbar() {
               </span>
             </Link>
 
-            <div className='hidden md:flex items-center space-x-4'>
+            <div className='hidden xl:flex items-center space-x-2 2xl:space-x-4'>
               <Link
                 to='/locations'
                 className='flex items-center px-3 py-2 rounded-md text-gray-700 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400'
@@ -87,6 +87,8 @@ export default function Navbar() {
                   <span>Manager Portal</span>
                 </Link>
               )}
+              {user?.role === 'hotel_owner' && <Link to='/hotel-owner/dashboard/home' className='flex items-center px-3 py-2 rounded-md text-indigo-700 dark:text-indigo-300 font-medium'><Building2 className='h-4 w-4 mr-1.5' /><span>Hotel Owner</span></Link>}
+              {user?.role === 'vehicle_owner' && <Link to='/vehicle-owner/dashboard' className='flex items-center px-3 py-2 rounded-md text-indigo-700 dark:text-indigo-300 font-medium'><Car className='h-4 w-4 mr-1.5' /><span>Vehicle Owner</span></Link>}
               {user?.role === 'superadmin' && (
                 <Link
                   to='/superadmin'
@@ -108,8 +110,8 @@ export default function Navbar() {
             </div>
           </div>
 
-          <div className='flex items-center gap-4'>
-            <div className='hidden md:flex items-center space-x-3'>
+          <div className='flex items-center gap-2 sm:gap-4'>
+            <div className='hidden xl:flex items-center space-x-3'>
               <button
                 onClick={toggleTheme}
                 aria-label='Toggle theme'
@@ -151,8 +153,9 @@ export default function Navbar() {
             </div>
 
             <button
-              className='md:hidden p-2 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+              className='xl:hidden p-2 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
               onClick={() => setOpen((s) => !s)}
+              aria-expanded={open}
               aria-label='Toggle menu'
             >
               {open ? <X className='h-6 w-6' /> : <Menu className='h-6 w-6' />}
@@ -161,7 +164,7 @@ export default function Navbar() {
         </div>
 
         {open && (
-          <div className='md:hidden mt-2 pb-4 border-t border-gray-200 dark:border-gray-700'>
+          <div className='xl:hidden mt-2 pb-4 border-t border-gray-200 dark:border-gray-700'>
             <div className='flex flex-col space-y-2'>
               <div className='flex items-center justify-between'>
                 <div>
@@ -230,9 +233,16 @@ export default function Navbar() {
                   Manager Portal
                 </Link>
               )}
+              {user?.role === 'hotel_owner' && (
+                <Link to='/hotel-owner/dashboard/home' onClick={() => setOpen(false)} className='px-3 py-2 rounded-md text-indigo-600 dark:text-indigo-400 font-medium'>Hotel owner portal</Link>
+              )}
+              {user?.role === 'vehicle_owner' && (
+                <Link to='/vehicle-owner/dashboard' onClick={() => setOpen(false)} className='px-3 py-2 rounded-md text-indigo-600 dark:text-indigo-400 font-medium'>Vehicle owner portal</Link>
+              )}
               {user?.role === 'superadmin' && (
                 <Link
                   to='/superadmin'
+                  onClick={() => setOpen(false)}
                   className='flex items-center px-3 py-2 rounded-md bg-purple-600 text-white font-medium text-sm'
                 >
                   <Shield className='h-4 w-4 mr-1.5' />

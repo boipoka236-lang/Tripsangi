@@ -73,7 +73,7 @@ export default function AdminTouristSpots() {
     } finally {
       setLoading(false);
     }
-  }, [API_BASE]);
+  }, []);
 
   const fetchLocations = useCallback(async () => {
     try {
@@ -86,7 +86,7 @@ export default function AdminTouristSpots() {
     } catch {
       toast.error('Failed to fetch locations');
     }
-  }, [API_BASE]);
+  }, []);
 
   useEffect(() => {
     fetchSpots();
@@ -155,8 +155,12 @@ export default function AdminTouristSpots() {
       const latNum = parseFloat(spotData.coordinates.lat);
       const lngNum = parseFloat(spotData.coordinates.lng);
 
-      const payload: any = {
-        ...spotData,
+      const payload = {
+        name: spotData.name,
+        description: spotData.description,
+        bestTime: spotData.bestTime,
+        entryFee: spotData.entryFee,
+        duration: spotData.duration,
         images: spotData.images.filter((img) => img && img.trim()),
         location: spotData.location._id,
         coordinates:
@@ -165,9 +169,7 @@ export default function AdminTouristSpots() {
             : undefined,
       };
 
-      if (!selectedSpot) delete (payload as any)._id;
-
-      const res = await axios({
+      const res = await axios<TouristSpot>({
         method: selectedSpot ? 'put' : 'post',
         url: selectedSpot
           ? `${API_BASE}/api/admin/tourist-spots/${selectedSpot._id}`

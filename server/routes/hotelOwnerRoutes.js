@@ -9,7 +9,11 @@ import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
 import HotelManagerInvitation from '../models/HotelManagerInvitation.js';
 import User from '../models/UserModel.js';
 import HotelOwnerCompliance from '../models/HotelOwnerCompliance.js';
-import { uploadHotelImages } from '../middleware/hotelUploadMiddleware.js';
+import Location from '../models/Location.js';
+import TouristSpot from '../models/TouristSpot.js';
+import { uploadHotelImages, uploadSingleHotelImage } from '../middleware/hotelUploadMiddleware.js';
+import { uploadTouristSpotImages } from '../middleware/touristSpotUploadMiddleware.js';
+import cloudinary, { isCloudinaryConfigured } from '../config/cloudinary.js';
 import { hotelOwnerQuery, isHotelOwner } from '../services/hotelAccess.js';
 import { normalizeInternationalPhone } from '../services/phone.js';
 
@@ -110,6 +114,45 @@ router.post('/invitations/accept', async (req, res) => {
 });
 
 router.use(protect, ownerOnly);
+
+router.post('/tourist-spots', uploadTouristSpotImages, async (req, res) => {
+  try {
+    const hotelId = typeof req.body?.hotelId === 'string' ? req.body.hotelId : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    if (!mongoose.isValidObjectId(hotelId)) return res.status(400).json({ message: 'Select one of your hotels.' });
+    if (!name || name.length > 160 || !description || description.length > 5000) {
+      return res.status(400).json({ message: 'Enter a spot name and a description of up to 5,000 characters.' });
+    }
+
+    const hotel = await Hotel.findOne({ _id: hotelId, ...hotelOwnerQuery(req.user.id) })
+      .select('_id name locationId');
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    if (!hotel.locationId || !mongoose.isValidObjectId(hotel.locationId)) {
+      return res.status(409).json({ message: 'This hotel needs an assigned TripSangi location before you can add a tourist spot. Update the hotel location first.' });
+    }
+    const location = await Location.findById(hotel.locationId).select('_id');
+    if (!location) return res.status(409).json({ message: 'The hotel location is no longer available. Update the hotel location first.' });
+
+    const images = (req.files || []).map((file) => file.path).filter((url) => typeof url === 'string' && url.startsWith('https://'));
+    if ((req.files || []).length !== images.length) return res.status(502).json({ message: 'A tourist spot photo could not be saved. Please upload it again.' });
+    const spot = await TouristSpot.create({
+      name,
+      location: String(hotel.locationId),
+      description,
+      images,
+      bestTime: typeof req.body.bestTime === 'string' ? req.body.bestTime.trim().slice(0, 160) : '',
+      entryFee: typeof req.body.entryFee === 'string' ? req.body.entryFee.trim().slice(0, 160) : '',
+      duration: typeof req.body.duration === 'string' ? req.body.duration.trim().slice(0, 160) : '',
+      price: typeof req.body.price === 'string' ? req.body.price.trim().slice(0, 80) : '',
+    });
+    await Location.updateOne({ _id: hotel.locationId }, { $addToSet: { touristSpots: spot._id } });
+    return res.status(201).json({ message: 'Tourist spot added to the location attached to your hotel.', spot });
+  } catch (error) {
+    console.error('Hotel owner tourist spot creation failed:', error.message);
+    return res.status(500).json({ message: 'Could not add this tourist spot.' });
+  }
+});
 
 router.get('/dashboard', async (req, res) => {
   try {
@@ -313,6 +356,7 @@ router.post('/hotels', async (req, res) => {
       images: imageUrls,
       amenities: amenities.slice(0, 50).map((item) => item.trim()).filter(Boolean),
       coverImage: imageUrls[0] || '',
+      imageAssets: imageUrls.map((url, index) => ({ url, objectKey: '', isPrimary: index === 0 })),
       googleMapsLink: typeof req.body.googleMapsLink === 'string' ? req.body.googleMapsLink.trim().slice(0, 1000) : '',
       coordinates: lat === undefined ? undefined : { lat, lng },
       rooms,
@@ -349,13 +393,58 @@ router.post('/hotels/:hotelId/images', async (req, res, next) => {
     if (!uploadedImages.length) return res.status(400).json({ message: 'Choose at least one hotel photo.' });
     const hotel = req.hotel;
     if ((hotel.images || []).length + uploadedImages.length > 10) return res.status(400).json({ message: 'A hotel can have no more than 10 photos.' });
+    const hadCover = Boolean(hotel.coverImage || hotel.images?.length);
     hotel.images = [...(hotel.images || []), ...uploadedImages];
+    const objectKeys = (req.files || []).map((file) => file.filename || file.public_id || '');
+    hotel.imageAssets = [...(hotel.imageAssets || []), ...uploadedImages.map((url, index) => ({
+      url,
+      objectKey: objectKeys[index] || '',
+      isPrimary: !hadCover && index === 0,
+      uploadedAt: new Date(),
+    }))];
     if (!hotel.coverImage) hotel.coverImage = uploadedImages[0];
     await hotel.save();
-    return res.status(201).json({ images: hotel.images, coverImage: hotel.coverImage });
+    return res.status(201).json({ images: hotel.images, imageAssets: hotel.imageAssets, coverImage: hotel.coverImage });
   } catch (error) {
     console.error('Hotel owner image upload failed:', error.message);
     return res.status(500).json({ message: 'Could not save hotel photos.' });
+  }
+});
+
+router.patch('/hotels/:hotelId/images', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.hotelId)) return res.status(400).json({ message: 'Invalid hotel ID.' });
+    const hotel = await Hotel.findOne({ _id: req.params.hotelId, ...hotelOwnerQuery(req.user.id) });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    const removeUrls = Array.isArray(req.body?.removeUrls) ? req.body.removeUrls.filter((url) => typeof url === 'string') : [];
+    const primaryUrl = typeof req.body?.primaryUrl === 'string' ? req.body.primaryUrl : '';
+    if (removeUrls.length > 10 || removeUrls.some((url) => !hotel.images.includes(url))) {
+      return res.status(400).json({ message: 'Choose photos that belong to this hotel.' });
+    }
+    const removedAssets = (hotel.imageAssets || []).filter((asset) => removeUrls.includes(asset.url));
+    const remaining = hotel.images.filter((url) => !removeUrls.includes(url));
+    if (primaryUrl && !remaining.includes(primaryUrl)) return res.status(400).json({ message: 'The cover photo must be one of the hotel photos.' });
+    hotel.images = remaining;
+    hotel.imageAssets = (hotel.imageAssets || []).filter((asset) => !removeUrls.includes(asset.url));
+    const coverImage = primaryUrl || (remaining.includes(hotel.coverImage) ? hotel.coverImage : remaining[0] || '');
+    hotel.coverImage = coverImage;
+    hotel.imageAssets = hotel.imageAssets.map((asset) => ({ ...asset.toObject(), isPrimary: asset.url === coverImage }));
+    await hotel.save({ validateModifiedOnly: true });
+
+    const stillReferenced = await Hotel.find({ _id: { $ne: hotel._id }, $or: [
+      { images: { $in: removeUrls } }, { coverImage: { $in: removeUrls } }, { 'imageAssets.url': { $in: removeUrls } },
+    ] }).select('images coverImage imageAssets');
+    const referencedUrls = new Set(stillReferenced.flatMap((record) => [
+      ...(record.images || []), record.coverImage, ...(record.imageAssets || []).map((asset) => asset.url),
+    ]).filter(Boolean));
+    const deletedKeys = removedAssets.filter((asset) => asset.objectKey && !referencedUrls.has(asset.url)).map((asset) => asset.objectKey);
+    if (deletedKeys.length && isCloudinaryConfigured) {
+      await Promise.allSettled(deletedKeys.map((key) => cloudinary.v2.uploader.destroy(key, { resource_type: 'image' })));
+    }
+    return res.json({ images: hotel.images, imageAssets: hotel.imageAssets, coverImage: hotel.coverImage });
+  } catch (error) {
+    console.error('Hotel photo update failed:', error.message);
+    return res.status(500).json({ message: 'Could not update hotel photos.' });
   }
 });
 
@@ -416,6 +505,8 @@ router.put('/hotels/:hotelId', async (req, res) => {
         return res.status(400).json({ message: 'Photo URLs must use HTTPS and a hotel can have no more than 10 photos.' });
       }
       hotel.images = [...new Set([...(hotel.images || []), ...imageUrls])];
+      const tracked = new Set((hotel.imageAssets || []).map((asset) => asset.url));
+      hotel.imageAssets = [...(hotel.imageAssets || []), ...imageUrls.filter((url) => !tracked.has(url)).map((url) => ({ url, objectKey: '', isPrimary: false }))];
       if (!hotel.coverImage && hotel.images.length) hotel.coverImage = hotel.images[0];
     }
     if (req.body.price !== undefined) {
@@ -423,11 +514,52 @@ router.put('/hotels/:hotelId', async (req, res) => {
       if (!Number.isFinite(price) || price < 0) return res.status(400).json({ message: 'Price must be zero or greater.' });
       hotel.price = price;
     }
-    await hotel.save();
+    if (typeof hotel.name !== 'string' || !hotel.name.trim() || typeof hotel.location !== 'string' || !hotel.location.trim()) {
+      return res.status(400).json({ message: 'Hotel name and location are required.' });
+    }
+    await hotel.save({ validateModifiedOnly: true });
     res.json(hotel);
   } catch (error) {
     console.error('Hotel owner property update failed:', error.message);
+    if (error instanceof mongoose.Error.ValidationError) {
+      const details = Object.values(error.errors).map((fieldError) => fieldError.message).filter(Boolean);
+      return res.status(400).json({ message: details.join(' ') || 'Check the hotel details and try again.' });
+    }
     res.status(500).json({ message: 'Could not update hotel property.' });
+  }
+});
+
+router.delete('/hotels/:hotelId', async (req, res) => {
+  try {
+    const { hotelId } = req.params;
+    if (!mongoose.isValidObjectId(hotelId)) return res.status(400).json({ message: 'Invalid hotel ID.' });
+    const hotel = await Hotel.findOne({ _id: hotelId, ...hotelOwnerQuery(req.user.id) });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    const primaryOwnerId = hotel.owner || hotel.owners?.[0];
+    if (String(primaryOwnerId || '') !== String(req.user.id)) {
+      return res.status(403).json({ message: 'Only the primary hotel owner can delete this property.' });
+    }
+
+    if (await HotelOrder.exists({ hotel: hotel._id })) {
+      return res.status(409).json({ message: 'This hotel has booking history and cannot be deleted. Contact TripSangi support if the property must be removed.' });
+    }
+
+    const removedAt = new Date();
+    await Promise.all([
+      HotelManagerAssignment.updateMany(
+        { hotelId: hotel._id, assignmentStatus: 'active' },
+        { $set: { assignmentStatus: 'revoked', revokedAt: removedAt, revokedBy: req.user.id, revokeReason: 'Hotel removed by owner.' } },
+      ),
+      HotelManagerInvitation.updateMany(
+        { hotelId: hotel._id, status: 'pending' },
+        { $set: { status: 'revoked', revokedAt: removedAt, revokedBy: req.user.id } },
+      ),
+    ]);
+    await hotel.deleteOne();
+    return res.json({ message: 'Hotel deleted.' });
+  } catch (error) {
+    console.error('Hotel owner property deletion failed:', error.message);
+    return res.status(500).json({ message: 'Could not delete this hotel.' });
   }
 });
 
@@ -488,6 +620,105 @@ router.post('/hotels/:hotelId/rooms', async (req, res) => {
     console.error('Owner room category creation failed:', error.message);
     const clientError = /room category|room numbers|pricing|capacity|facilities|physical/i.test(error.message || '');
     return res.status(clientError ? 400 : 500).json({ message: clientError ? error.message : 'Could not add room categories.' });
+  }
+});
+
+router.post('/hotels/:hotelId/rooms/:roomId/physical-rooms', async (req, res) => {
+  try {
+    const { hotelId, roomId } = req.params;
+    if (!mongoose.isValidObjectId(hotelId) || !mongoose.isValidObjectId(roomId)) {
+      return res.status(400).json({ message: 'Invalid hotel or room category ID.' });
+    }
+    const hotel = await Hotel.findOne({ _id: hotelId, ...hotelOwnerQuery(req.user.id) });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    const category = hotel.rooms.id(roomId);
+    if (!category) return res.status(404).json({ message: 'Room category not found.' });
+
+    const roomNumber = typeof req.body?.roomNumber === 'string' ? req.body.roomNumber.trim() : '';
+    if (!roomNumber || roomNumber.length > 30) return res.status(400).json({ message: 'Enter a room number of 1 to 30 characters.' });
+    const allRoomNumbers = hotel.rooms.flatMap((room) => [
+      ...(room.roomNumbers || []),
+      ...(room.physicalRooms || []).map((physicalRoom) => physicalRoom.roomNumber),
+    ]).filter((value) => typeof value === 'string').map((value) => value.trim().toLowerCase());
+    if (allRoomNumbers.includes(roomNumber.toLowerCase())) {
+      return res.status(409).json({ message: 'That room number is already used in this hotel.' });
+    }
+
+    const categoryStatus = ['maintenance', 'blocked'].includes(category.availabilityStatus) ? category.availabilityStatus : 'available';
+    const representedNumbers = new Set((category.physicalRooms || []).map((physicalRoom) => physicalRoom.roomNumber.trim().toLowerCase()));
+    for (const existingNumber of category.roomNumbers || []) {
+      const normalizedNumber = existingNumber.trim().toLowerCase();
+      if (normalizedNumber && !representedNumbers.has(normalizedNumber)) {
+        category.physicalRooms.push({
+          roomNumber: existingNumber,
+          maxCapacity: Number(category.maxGuests) || (Number(category.maxAdults) || 2) + (Number(category.maxChildren) || 0),
+          status: categoryStatus,
+          housekeepingStatus: categoryStatus === 'available' ? 'clean' : 'dirty',
+        });
+        representedNumbers.add(normalizedNumber);
+      }
+    }
+    if (category.physicalRooms.length >= 300) return res.status(400).json({ message: 'This room category already has the maximum of 300 physical rooms.' });
+    category.physicalRooms.push({
+      roomNumber,
+      maxCapacity: Number(category.maxGuests) || (Number(category.maxAdults) || 2) + (Number(category.maxChildren) || 0),
+      status: categoryStatus,
+      housekeepingStatus: categoryStatus === 'available' ? 'clean' : 'dirty',
+    });
+    const uniqueNumbers = new Map();
+    for (const existingNumber of [...(category.roomNumbers || []), roomNumber]) {
+      const normalizedNumber = existingNumber.trim().toLowerCase();
+      if (normalizedNumber && !uniqueNumbers.has(normalizedNumber)) uniqueNumbers.set(normalizedNumber, existingNumber);
+    }
+    category.roomNumbers = [...uniqueNumbers.values()];
+    category.totalRooms = category.physicalRooms.length;
+    const sellableRooms = category.physicalRooms.filter((physicalRoom) =>
+      physicalRoom.status === 'available' && !physicalRoom.awaitingHousekeeping && ['clean', 'inspected', undefined].includes(physicalRoom.housekeepingStatus),
+    ).length;
+    category.availableRooms = ['available', null, undefined].includes(category.availabilityStatus) ? sellableRooms : 0;
+    await hotel.save();
+    const physicalRoom = category.physicalRooms[category.physicalRooms.length - 1];
+    return res.status(201).json({
+      physicalRoom,
+      category: { id: String(category._id), totalRooms: category.totalRooms, availableRooms: category.availableRooms },
+    });
+  } catch (error) {
+    console.error('Owner physical room creation failed:', error.message);
+    if (error instanceof mongoose.Error.ValidationError) return res.status(400).json({ message: 'Check the room number and try again.' });
+    return res.status(500).json({ message: 'Could not add this room.' });
+  }
+});
+
+router.post('/hotels/:hotelId/rooms/:roomId/physical-rooms/:physicalRoomId/image', async (req, res, next) => {
+  try {
+    const { hotelId, roomId, physicalRoomId } = req.params;
+    if (![hotelId, roomId, physicalRoomId].every(mongoose.isValidObjectId)) {
+      return res.status(400).json({ message: 'Invalid hotel or room ID.' });
+    }
+    const hotel = await Hotel.findOne({ _id: hotelId, ...hotelOwnerQuery(req.user.id) });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    const category = hotel.rooms.id(roomId);
+    if (!category) return res.status(404).json({ message: 'Room category not found.' });
+    const physicalRoom = category.physicalRooms.id(physicalRoomId);
+    if (!physicalRoom) return res.status(404).json({ message: 'Physical room not found.' });
+    req.hotel = hotel;
+    req.physicalRoom = physicalRoom;
+    return next();
+  } catch (error) {
+    console.error('Physical room image ownership check failed:', error.message);
+    return res.status(500).json({ message: 'Could not verify room access.' });
+  }
+}, uploadSingleHotelImage, async (req, res) => {
+  try {
+    if (typeof req.file?.path !== 'string' || !req.file.path.startsWith('https://')) {
+      return res.status(400).json({ message: 'Choose one JPG, PNG or WebP room image.' });
+    }
+    req.physicalRoom.image = req.file.path;
+    await req.hotel.save();
+    return res.json({ image: req.physicalRoom.image });
+  } catch (error) {
+    console.error('Physical room image save failed:', error.message);
+    return res.status(500).json({ message: 'Could not save this room image.' });
   }
 });
 

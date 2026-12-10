@@ -223,7 +223,7 @@ export default function HotelDetailsPage() {
     } finally {
       setLoading(false);
     }
-  }, [id, navigate]);
+  }, [id]);
 
   useEffect(() => {
     fetchHotel();
@@ -250,7 +250,7 @@ export default function HotelDetailsPage() {
           roomAvailability[room._id] = Number.isFinite(room.availableRooms) ? room.availableRooms : 0;
         }
         setAvailability(roomAvailability);
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) {
           setAvailability({});
           setAvailabilityError('Room availability could not be checked. Please try changing your dates.');
@@ -388,8 +388,10 @@ export default function HotelDetailsPage() {
         },
       );
       await openRazorpayCheckout(res.data as BookingConfirmation & { payment?: RazorpayPaymentOrder });
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Booking failed');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Booking failed'
+        : 'Booking failed');
     } finally {
       setSubmittingOrder(false);
     }
@@ -428,8 +430,10 @@ export default function HotelDetailsPage() {
       setCommentText('');
       fetchHotel();
       toast.success('Verified review submitted');
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Failed to submit verified review');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Failed to submit verified review'
+        : 'Failed to submit verified review');
     }
   };
 
@@ -541,8 +545,8 @@ export default function HotelDetailsPage() {
                           <span className='px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300'>
                             {room.type}
                           </span>
-                          <span className='text-xs text-green-600 font-semibold'>
-                            {room.availableRooms} rooms available
+                          <span className={`text-xs font-semibold ${room.availableRooms > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                            {room.availableRooms > 0 ? `${room.availableRooms} rooms available` : 'No rooms available for these dates'}
                           </span>
                         </div>
                         <h3 className='text-lg font-bold text-gray-900 dark:text-white'>

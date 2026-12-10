@@ -25,6 +25,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import NearestHotelsSection from '../../components/NearestHotelsSection';
 import PartnerDashboardNav from '../../components/PartnerDashboardNav';
+import ManagerAvailabilityPanel, { type AvailabilityDates, type AvailabilityResult } from './ManagerAvailabilityPanel';
 
 import { API_BASE } from '../../config/api';
 
@@ -35,7 +36,8 @@ interface RoomVariety {
   price: number;
   availableRooms: number;
   amenities?: string[];
-  physicalRooms?: { _id: string; roomNumber: string; floor?: string; maxCapacity?: number; status: string; housekeepingStatus?: string; notes?: string }[];
+  images?: string[];
+  physicalRooms?: { _id: string; roomNumber: string; floor?: string; maxCapacity?: number; status: string; housekeepingStatus?: string; notes?: string; maintenanceDetails?: string }[];
 }
 
 interface ManagedHotel {
@@ -86,6 +88,11 @@ export default function HotelManagerDashboard() {
   const [hotels, setHotels] = useState<ManagedHotel[]>([]);
   const [orders, setOrders] = useState<HotelBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [availabilityDates, setAvailabilityDates] = useState<AvailabilityDates>({ checkIn: new Date().toISOString().slice(0, 10), checkOut: new Date(Date.now() + 86400000).toISOString().slice(0, 10), adults: '1', children: '0' });
+  const [availabilityResults, setAvailabilityResults] = useState<Record<string, AvailabilityResult>>({});
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState('');
+  const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -140,6 +147,26 @@ export default function HotelManagerDashboard() {
       setLoading(false);
     }
   }, []);
+
+  const searchAvailability = async () => {
+    if (!availabilityDates.checkIn || !availabilityDates.checkOut || availabilityDates.checkOut <= availabilityDates.checkIn) {
+      setAvailabilityError('Choose a check-out date after check-in.'); return;
+    }
+    setAvailabilityLoading(true); setAvailabilityError('');
+    try {
+      const entries = await Promise.all(hotels.map(async (hotel) => {
+        const response = await axios.get<AvailabilityResult>(`${API_BASE}/api/hotel-manager/hotels/${hotel._id}/availability`, { ...getAuthHeader(), params: { checkInDate: availabilityDates.checkIn, checkOutDate: availabilityDates.checkOut } });
+        return [hotel._id, response.data] as const;
+      }));
+      setAvailabilityResults(Object.fromEntries(entries));
+    } catch (error) {
+      setAvailabilityError(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not check availability.' : 'Could not check availability.');
+    } finally { setAvailabilityLoading(false); }
+  };
+
+  const changeAvailabilityDate = (field: keyof AvailabilityDates, value: string) => {
+    setAvailabilityDates((current) => ({ ...current, [field]: value }));
+  };
 
   useEffect(() => {
     if (user && ['hotel_manager', 'hotel_owner', 'admin', 'superadmin'].includes(user.role)) {
@@ -327,19 +354,6 @@ export default function HotelManagerDashboard() {
     }
   };
 
-  const handleDeleteRoom = async (hotelId: string, roomId: string) => {
-    try {
-      await axios.delete(
-        `${API_BASE}/api/hotel-manager/hotels/${hotelId}/rooms/${roomId}`,
-        getAuthHeader(),
-      );
-      toast.success('Room variety removed');
-      fetchManagerData();
-    } catch {
-      toast.error('Failed to remove room');
-    }
-  };
-
   const updatePhysicalRoom = async (hotelId: string, roomId: string, physicalRoomId: string, update: { status?: string; housekeepingStatus?: string; maintenanceDetails?: string }) => {
     try {
       await axios.patch(
@@ -374,7 +388,7 @@ export default function HotelManagerDashboard() {
   ] as const;
 
   return (
-    <main className='min-h-screen bg-gray-50 pb-24 text-gray-900 dark:bg-gray-900 dark:text-white md:pl-64 md:pb-8'>
+    <main className='safe-bottom-content min-h-screen bg-gray-50 pb-24 text-gray-900 dark:bg-gray-900 dark:text-white md:pl-64 md:pb-8'>
       <PartnerDashboardNav activeId={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} primaryIds={['overview', 'rooms', 'orders', 'checkins']} items={[
         { id: 'overview', label: 'Home', icon: <Home className='h-5 w-5' /> },
         { id: 'rooms', label: 'Rooms', icon: <BedDouble className='h-5 w-5' /> },
@@ -388,14 +402,14 @@ export default function HotelManagerDashboard() {
         { id: 'profile', label: 'My account', icon: <CircleUserRound className='h-5 w-5' /> },
         { id: 'nearest', label: 'Nearby hotels', icon: <Compass className='h-5 w-5' /> },
       ]} />
-      <div className='mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-8'>
+      <div className='mx-auto max-w-7xl space-y-5 sm:space-y-6 px-3 sm:px-4 py-4 sm:py-6 md:px-8'>
         {/* Top Banner */}
-        <div className='bg-gradient-to-r from-indigo-600 to-blue-600 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
+        <div className='bg-gradient-to-r from-indigo-600 to-blue-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
           <div>
             <p className='text-xs uppercase tracking-wider font-semibold text-indigo-100'>
               Hotel team
             </p>
-            <h1 className='text-3xl font-extrabold mt-1'>Welcome, {user.name}</h1>
+            <h1 className='text-2xl sm:text-3xl font-extrabold mt-1 break-words'>Welcome, {user.name}</h1>
             <p className='text-indigo-100 text-sm mt-1'>
               See today’s arrivals, bookings and room tasks.
             </p>
@@ -420,7 +434,7 @@ export default function HotelManagerDashboard() {
           </div>
         </div>
 
-        {activeTab === 'overview' && <section aria-label='Hotel operations overview' className='grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5'>
+        {activeTab === 'overview' && <section aria-label='Hotel operations overview' className='grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-5'>
           {dashboardStats.map(([label, value]) => (
             <div key={label} className='rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'>
               <p className='text-xs text-gray-500'>{label}</p>
@@ -430,8 +444,22 @@ export default function HotelManagerDashboard() {
         </section>}
 
         {/* Tab Content */}
-        {(activeTab === 'rooms' || activeTab === 'availability') && (
-          <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'>
+        {activeTab === 'availability' && (
+          <ManagerAvailabilityPanel
+            hotelCount={hotels.length}
+            dates={availabilityDates}
+            onDateChange={changeAvailabilityDate}
+            results={availabilityResults}
+            loading={availabilityLoading}
+            error={availabilityError}
+            onSearch={() => void searchAvailability()}
+            expandedCategories={expandedCategories}
+            onToggleCategory={(categoryId) => setExpandedCategories((current) => ({ ...current, [categoryId]: !current[categoryId] }))}
+          />
+        )}
+
+        {activeTab === 'rooms' && (
+          <div className='grid grid-cols-1 gap-5 xl:grid-cols-2 xl:gap-7'>
             {loading ? (
               <p className='text-gray-500'>Loading your hotels...</p>
             ) : hotels.length === 0 ? (
@@ -451,7 +479,7 @@ export default function HotelManagerDashboard() {
               hotels.map((h) => (
                 <div
                   key={h._id}
-                  className='bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm flex flex-col'
+                  className='group bg-white dark:bg-gray-800 rounded-3xl border border-slate-100 dark:border-gray-700 overflow-hidden shadow-[0_12px_40px_rgba(15,23,42,0.06)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_50px_rgba(15,23,42,0.12)] flex flex-col'
                 >
                   <img
                     src={
@@ -459,9 +487,9 @@ export default function HotelManagerDashboard() {
                       'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80'
                     }
                     alt={h.name}
-                    className='h-44 w-full object-cover'
+                    className='h-52 sm:h-60 w-full object-cover transition duration-500 group-hover:scale-[1.02]'
                   />
-                  <div className='p-5 flex-1 flex flex-col justify-between space-y-4'>
+                  <div className='p-4 sm:p-6 flex-1 flex flex-col justify-between space-y-5'>
                     <div>
                       <h3 className='text-lg font-bold text-gray-900 dark:text-white'>{h.name}</h3>
                       <p className='text-sm text-gray-600 dark:text-gray-400 flex items-center gap-1 mt-1'>
@@ -487,46 +515,26 @@ export default function HotelManagerDashboard() {
                             + Add Room
                           </button>
                         </div>
-                        {h.rooms && h.rooms.length > 0 && (
-                          <div className='flex flex-wrap gap-1.5'>
-                            {h.rooms.map((r) => (
-                              <span
-                                key={r._id}
-                                className='inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[11px] text-gray-800 dark:text-gray-200'
-                              >
-                                {r.name} (â‚¹{r.price} â€¢{' '}
-                                <span className='text-green-600 dark:text-green-400 font-semibold'>
-                                  {r.availableRooms} free
-                                </span>
-                                )
-                                <button
-                                  type='button'
-                                  onClick={() => handleDeleteRoom(h._id, r._id)}
-                                  className='text-red-500 hover:text-red-700 font-bold ml-0.5'
-                                  title='Delete room'
-                                >
-                                  Ã—
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {h.rooms?.map((room) => (
-                          <div key={`units-${room._id}`} className='flex flex-wrap gap-1.5'>
-                            {(room.physicalRooms ?? []).map((unit) => (
-                              <label key={unit._id} className='inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[10px] dark:border-gray-600'>
-                                {unit.roomNumber}
-                                {activeTab === 'rooms' && <select value={unit.status} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { status: event.target.value })} aria-label={`Status of room ${unit.roomNumber}`} className='bg-transparent'>
-                                  {['occupied', 'reserved'].includes(unit.status) && <option value={unit.status} disabled>{unit.status}</option>}
-                                  {['available', 'maintenance', 'blocked'].map((status) => <option key={status} value={status}>{status}</option>)}
-                                </select>}
-                                {activeTab === 'rooms' && <select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { housekeepingStatus: event.target.value })} aria-label={`Housekeeping status of room ${unit.roomNumber}`} className='bg-transparent'>
-                                  {['clean', 'dirty', 'cleaning_in_progress', 'inspected'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
-                                </select>}
-                              </label>
-                            ))}
-                          </div>
-                        ))}
+                        {h.rooms?.length ? <div className='mt-4 grid gap-4 sm:grid-cols-2'>
+                          {h.rooms.map((room) => <section key={room._id} className='min-w-0 overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900/60'>
+                            {room.images?.[0] && <img src={room.images[0]} alt={room.name} className='h-36 w-full object-cover' />}<div className='p-4'><div className='mb-3 flex items-start justify-between gap-2'>
+                              <div className='min-w-0'><h4 className='truncate text-sm font-bold text-gray-900 dark:text-white'>{room.name || room.type}</h4><p className='text-xs text-gray-500'>{room.type} · ₹{room.price} / night</p></div>
+                              <div className='shrink-0 text-right'><p className='text-sm font-bold text-green-700 dark:text-green-400'>{room.availableRooms} available</p><p className='text-[11px] text-gray-500'>{room.physicalRooms?.length ?? 0} total</p></div>
+                            </div>
+                            <div className='space-y-2'>
+                              {(room.physicalRooms ?? []).map((unit) => <div key={unit._id} className='flex flex-col gap-2 rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:items-center sm:justify-between'>
+                                <span className='text-sm font-semibold'>Room {unit.roomNumber}</span>
+                                <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
+                                  {activeTab === 'rooms' && <select value={unit.status} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { status: event.target.value })} aria-label={`Status of room ${unit.roomNumber}`} className='w-full rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-800'>
+                                    {['occupied', 'reserved'].includes(unit.status) && <option value={unit.status} disabled>{unit.status}</option>}{['available', 'maintenance', 'blocked'].map((status) => <option key={status} value={status}>{status}</option>)}
+                                  </select>}
+                                  {activeTab === 'rooms' && <select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { housekeepingStatus: event.target.value })} aria-label={`Housekeeping status of room ${unit.roomNumber}`} className='w-full rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-800'>{['clean', 'dirty', 'cleaning_in_progress', 'inspected'].map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}</select>}
+                                </div>
+                              </div>)}
+                              {!room.physicalRooms?.length && <p className='text-xs text-gray-500'>No physical rooms have been added to this category.</p>}
+                            </div></div>
+                          </section>)}
+                        </div> : <p className='mt-3 text-xs text-gray-500'>No room categories yet.</p>}
                       </div>
                     </div>
                     <div className='pt-3 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between'>
@@ -565,7 +573,7 @@ export default function HotelManagerDashboard() {
                 No bookings found for your properties yet.
               </p>
             ) : (
-              <table className='w-full text-left border-collapse'>
+              <table className='w-full min-w-[850px] text-left border-collapse'>
                 <thead>
                   <tr className='border-b border-gray-200 dark:border-gray-700 text-xs uppercase text-gray-500 dark:text-gray-400'>
                     <th className='p-4'>Hotel & Room</th>
@@ -639,7 +647,7 @@ export default function HotelManagerDashboard() {
         {activeTab === 'housekeeping' && (
           <section className='space-y-3 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'>
             <h2 className='text-lg font-bold'>Housekeeping queue</h2>
-            {roomRows.filter(({ unit }) => unit.status !== 'occupied' && unit.status !== 'maintenance' && !['clean', 'inspected'].includes(unit.housekeepingStatus || 'clean')).map(({ hotel, room, unit }) => <div key={unit._id} className='flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0'><div><p className='font-semibold'>{hotel.name} · {unit.roomNumber}</p><p className='text-xs text-gray-500'>{room.name} · {unit.status} · {unit.housekeepingStatus || 'clean'}</p></div><select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(hotel._id, room._id, unit._id, { housekeepingStatus: event.target.value })} className='rounded-lg border bg-transparent px-3 py-2 text-sm'>{['dirty', 'cleaning_in_progress', 'inspected', 'clean'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></div>)}
+            {roomRows.filter(({ unit }) => unit.status !== 'occupied' && unit.status !== 'maintenance' && !['clean', 'inspected'].includes(unit.housekeepingStatus || 'clean')).map(({ hotel, room, unit }) => <div key={unit._id} className='flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0'><div><p className='font-semibold'>{hotel.name} · {unit.roomNumber}</p><p className='text-xs text-gray-500'>{room.name} · {unit.status} · {unit.housekeepingStatus || 'clean'}</p></div><select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(hotel._id, room._id, unit._id, { housekeepingStatus: event.target.value })} className='rounded-lg border bg-transparent px-3 py-2 text-sm'>{['dirty', 'cleaning_in_progress', 'inspected', 'clean'].map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}</select></div>)}
             {!roomRows.some(({ unit }) => unit.status !== 'occupied' && unit.status !== 'maintenance' && !['clean', 'inspected'].includes(unit.housekeepingStatus || 'clean')) && <p className='py-5 text-center text-sm text-gray-500'>No rooms need housekeeping.</p>}
           </section>
         )}
@@ -660,7 +668,7 @@ export default function HotelManagerDashboard() {
       {/* Add / Edit Modal */}
       {modalOpen && (
         <div className='fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50'>
-          <div className='bg-white dark:bg-gray-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl'>
+          <div className='max-h-[calc(100dvh-2rem)] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6 dark:bg-gray-800'>
             <div className='flex items-center justify-between'>
               <h2 className='text-xl font-bold text-gray-900 dark:text-white'>
                 {editingId ? 'Edit Hotel' : 'Add New Hotel'}
@@ -774,7 +782,7 @@ export default function HotelManagerDashboard() {
       {/* Add Room Variety Modal */}
       {roomModalHotelId && (
         <div className='fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50'>
-          <div className='bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl'>
+          <div className='max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6 dark:bg-gray-800'>
             <div className='flex items-center justify-between'>
               <h2 className='text-xl font-bold text-gray-900 dark:text-white'>Add Room Variety</h2>
               <button onClick={() => setRoomModalHotelId(null)} className='p-1 text-gray-500'>

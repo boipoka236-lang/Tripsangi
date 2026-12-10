@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { Plus, Edit, Trash2, X } from 'lucide-react';
@@ -39,6 +39,28 @@ interface Transport {
   seats: number;
 }
 
+interface TransportPayload {
+  name: string;
+  type: string;
+  price: number;
+  images: string[];
+  from: string;
+  to: string;
+  location?: string;
+  availability: boolean;
+  stopage: string[];
+  duration: string;
+  seats: number;
+}
+
+const getAuthConfig = () => {
+  const token = localStorage.getItem('token');
+  return {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    withCredentials: true,
+  };
+};
+
 /* ---------- COMPONENT ---------- */
 
 export default function AdminTransports() {
@@ -64,52 +86,49 @@ export default function AdminTransports() {
 
   /* ---------- FETCH ---------- */
 
-  const getAuthConfig = () => {
-    const token = localStorage.getItem('token');
-    return {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      withCredentials: true,
-    };
-  };
-
-  const fetchTransports = async () => {
+  const fetchTransports = useCallback(async () => {
     try {
-      const res = await axios.get(`${API_BASE}/api/admin/transport`, getAuthConfig());
+      const res = await axios.get<Transport[]>(`${API_BASE}/api/admin/transport`, getAuthConfig());
       setTransports(Array.isArray(res.data) ? res.data : []);
     } catch {
       toast.error('Failed to load transports');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchLocations = async () => {
+  const fetchLocations = useCallback(async () => {
     try {
-      const res = await axios.get(`${API_BASE}/api/locations`);
-      setLocations(res.data);
+      const res = await axios.get<Location[]>(`${API_BASE}/api/locations`);
+      setLocations(Array.isArray(res.data) ? res.data : []);
     } catch {
       toast.error('Failed to load locations');
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchTransports();
     fetchLocations();
-  }, []);
+  }, [fetchTransports, fetchLocations]);
 
   /* ---------- ADD / UPDATE ---------- */
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const payload: any = {
-      ...form,
+    const payload: TransportPayload = {
+      name: form.name,
+      type: form.type,
       price: Number(form.price),
       seats: Number(form.seats) || 0,
+      from: form.from,
+      to: form.to,
+      availability: form.availability,
+      duration: form.duration,
       images: form.images.split(',').map((i) => i.trim()).filter(Boolean),
       stopage: form.stopage.split(',').map((s) => s.trim()).filter(Boolean),
+      ...(form.location ? { location: form.location } : {}),
     };
-    if (!payload.location) delete payload.location;
 
     try {
       if (editing) {

@@ -7,9 +7,12 @@ import HotelReview from '../models/HotelReview.js';
 import HotelCommissionConfig from '../models/HotelCommissionConfig.js';
 import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
 import HotelOwnerCompliance from '../models/HotelOwnerCompliance.js';
-import { maskEncryptedOwnerPan, readOwnerDocument } from '../services/secureOwnerDocuments.js';
+import HotelOwnerBankVerification from '../models/HotelOwnerBankVerification.js';
+import VendorVerificationEvent from '../models/VendorVerificationEvent.js';
+import { decryptOwnerField, maskEncryptedOwnerPan, readOwnerDocument } from '../services/secureOwnerDocuments.js';
 import { fetchRazorpayLinkedAccountReadiness, RazorpayError } from '../services/razorpay.js';
 import { requireEligibleVendor, VendorEligibilityError } from '../services/marketplaceFinance.js';
+import { isKycApproved } from '../services/vendorVerificationWorkflow.js';
 
 const router = express.Router();
 
@@ -59,13 +62,16 @@ router.get('/hotel-vendors', protect, superAdminOnly, async (_req, res) => {
 router.get('/hotel-owners', protect, superAdminOnly, async (_req, res) => {
   try {
     const owners = await User.find({ role: { $in: ['hotel_owner', 'vehicle_owner'] } })
-      .select('name email phone role vendorBusinessName vendorBusinessAddress vendorGstin vendorApplicationStatus vendorKycStatus vendorBankVerificationStatus razorpayLinkedAccountStatus vendorSettlementStatus isBlocked createdAt')
+      .select('name email phone role vendorBusinessName vendorBusinessAddress vendorGstin vendorApplicationStatus vendorKycStatus vendorBankVerificationStatus razorpayLinkedAccountStatus vendorSettlementStatus isBlocked createdAt +razorpayLinkedAccountId')
       .sort({ createdAt: -1 }).lean();
     const compliance = await HotelOwnerCompliance.find({ owner: { $in: owners.map((owner) => owner._id) } }).select('owner ownerRole documentsStatus documents').lean();
+    const banks = await HotelOwnerBankVerification.find({ owner: { $in: owners.map((owner) => owner._id) } }).select('owner status accountNumberLast4 reviewNote updatedAt').lean();
     const byOwner = new Map(compliance.map((record) => [String(record.owner), record]));
+    const bankByOwner = new Map(banks.map((record) => [String(record.owner), record]));
     res.json(owners.map((owner) => {
       const record = byOwner.get(String(owner._id));
-      return { ...owner, vendorBusinessName: owner.vendorBusinessName || (owner.role === 'vehicle_owner' ? 'Vehicle owner' : 'Hotel owner'), documentsStatus: record?.documentsStatus || 'not_submitted', panLast4: '', documents: (record?.documents || []).map(({ _id, documentType, originalName, contentType }) => ({ _id, documentType, originalName, contentType })) };
+      const bank = bankByOwner.get(String(owner._id));
+      return { ...owner, razorpayLinkedAccountId: owner.razorpayLinkedAccountId || '', vendorBusinessName: owner.vendorBusinessName || (owner.role === 'vehicle_owner' ? 'Vehicle owner' : 'Hotel owner'), documentsStatus: record?.documentsStatus || 'not_submitted', bankVerification: bank ? { status: bank.status, accountNumberLast4: bank.accountNumberLast4, reviewNote: bank.reviewNote, updatedAt: bank.updatedAt } : { status: 'not_started', accountNumberLast4: '', reviewNote: '' }, panLast4: '', documents: (record?.documents || []).map(({ _id, documentType, originalName, contentType }) => ({ _id, documentType, originalName, contentType })) };
     }));
   } catch (error) {
     console.error('Could not load hotel owner applications:', error.message);
@@ -106,6 +112,8 @@ router.patch('/hotel-owners/:id/compliance', protect, superAdminOnly, async (req
     if (!mongoose.isValidObjectId(req.params.id) || !['verified', 'rejected', 'pending'].includes(req.body.status)) {
       return res.status(400).json({ message: 'Provide a valid owner and compliance decision.' });
     }
+    const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
+    if (req.body.status === 'rejected' && !note) return res.status(400).json({ message: 'A rejection reason is required.' });
     const record = await HotelOwnerCompliance.findOne({ owner: req.params.id });
     if (!record) return res.status(404).json({ message: 'Owner compliance documents not found.' });
     if (req.body.status === 'verified' && !['identity', 'business'].every((type) => record.documents.some((doc) => doc.documentType === type))) {
@@ -114,7 +122,7 @@ router.patch('/hotel-owners/:id/compliance', protect, superAdminOnly, async (req
     record.documentsStatus = req.body.status;
     record.reviewedBy = req.user.id;
     record.reviewedAt = new Date();
-    record.reviewNote = typeof req.body.note === 'string' ? req.body.note.slice(0, 1000) : '';
+    record.reviewNote = note;
     await record.save();
     const ownerRole = record.ownerRole || 'hotel_owner';
     await User.updateOne({ _id: record.owner, role: ownerRole }, {
@@ -123,11 +131,63 @@ router.patch('/hotel-owners/:id/compliance', protect, superAdminOnly, async (req
         vendorApplicationStatus: req.body.status === 'verified' ? 'verified' : req.body.status === 'rejected' ? 'rejected' : 'pending',
       },
     });
+    await VendorVerificationEvent.create({ owner: record.owner, stage: 'kyc', action: req.body.status === 'verified' ? 'approved' : req.body.status === 'rejected' ? 'rejected' : 'submitted', actor: req.user.id, status: req.body.status === 'verified' ? 'approved' : req.body.status, reason: note });
     res.json({ documentsStatus: record.documentsStatus, reviewedAt: record.reviewedAt, reviewNote: record.reviewNote });
   } catch (error) {
     console.error('Could not update hotel owner compliance review:', error.message);
     res.status(500).json({ message: 'Could not update owner compliance review.' });
   }
+});
+
+router.patch('/hotel-owners/:id/bank-verification', protect, superAdminOnly, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id) || !['verified', 'rejected', 'pending'].includes(req.body.status)) return res.status(400).json({ message: 'Provide a valid bank verification decision.' });
+    const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
+    if (req.body.status !== 'pending' && !note) return res.status(400).json({ message: 'Add a review note describing the bank verification check.' });
+    const compliance = await HotelOwnerCompliance.findOne({ owner: req.params.id }).select('documentsStatus').lean();
+    if (!isKycApproved(compliance?.documentsStatus)) return res.status(403).json({ message: 'Approve KYC before reviewing bank verification.' });
+    const bank = await HotelOwnerBankVerification.findOne({ owner: req.params.id });
+    if (!bank) return res.status(404).json({ message: 'No bank verification submission exists.' });
+    bank.status = req.body.status; bank.reviewNote = note; bank.reviewedBy = req.user.id; bank.reviewedAt = new Date();
+    await bank.save();
+    await User.updateOne({ _id: bank.owner }, { $set: { vendorBankVerificationStatus: bank.status, vendorSettlementStatus: 'pending' } });
+    await VendorVerificationEvent.create({ owner: bank.owner, stage: 'bank', action: bank.status === 'verified' ? 'approved' : bank.status === 'rejected' ? 'rejected' : 'submitted', actor: req.user.id, status: bank.status, reason: note });
+    return res.json({ status: bank.status, accountNumberLast4: bank.accountNumberLast4, reviewNote: bank.reviewNote, reviewedAt: bank.reviewedAt });
+  } catch (error) {
+    console.error('Bank verification review failed:', error.message);
+    return res.status(500).json({ message: 'Could not update bank verification status.' });
+  }
+});
+
+router.get('/hotel-owners/:id/bank-verification/details', protect, superAdminOnly, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid owner ID.' });
+    const bank = await HotelOwnerBankVerification.findOne({ owner: req.params.id })
+      .select('+holderEncrypted +accountNumberEncrypted +ifscEncrypted +bankNameEncrypted')
+      .lean();
+    if (!bank) return res.status(404).json({ message: 'No bank verification submission exists.' });
+    res.set({ 'Cache-Control': 'private, no-store', 'Pragma': 'no-cache' });
+    return res.json({
+      status: bank.status,
+      accountHolderName: decryptOwnerField(bank.holderEncrypted),
+      accountNumber: decryptOwnerField(bank.accountNumberEncrypted),
+      ifscCode: decryptOwnerField(bank.ifscEncrypted),
+      bankName: decryptOwnerField(bank.bankNameEncrypted),
+      accountNumberLast4: bank.accountNumberLast4,
+      reviewNote: bank.reviewNote,
+      reviewedAt: bank.reviewedAt,
+      updatedAt: bank.updatedAt,
+    });
+  } catch (error) {
+    console.error('Protected bank verification review failed:', error.message);
+    return res.status(500).json({ message: 'Could not load protected bank verification details.' });
+  }
+});
+
+router.get('/hotel-owners/:id/verification-events', protect, superAdminOnly, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid owner ID.' });
+  const events = await VendorVerificationEvent.find({ owner: req.params.id }).populate('actor', 'name email').sort({ createdAt: -1 }).lean();
+  return res.json(events);
 });
 
 router.get('/hotel-manager-assignments', protect, superAdminOnly, async (_req, res) => {
@@ -186,7 +246,7 @@ router.post('/hotel-owners/:id/razorpay-route-account', protect, superAdminOnly,
     const vendor = await User.findOne({ _id: req.params.id, role: 'hotel_owner' }).select('+razorpayLinkedAccountId +razorpayRouteProductId');
     if (!vendor) return res.status(404).json({ message: 'Hotel owner account not found.' });
     const compliance = await HotelOwnerCompliance.findOne({ owner: vendor._id }).select('documentsStatus').lean();
-    if (vendor.vendorKycStatus !== 'verified' || compliance?.documentsStatus !== 'verified') {
+    if (vendor.vendorKycStatus !== 'verified' || !isKycApproved(compliance?.documentsStatus)) {
       return res.status(409).json({ message: 'Complete and approve the owner’s identity and hotel business verification before linking payouts.' });
     }
     const readiness = await fetchRazorpayLinkedAccountReadiness(accountId, productId);
@@ -194,17 +254,17 @@ router.post('/hotel-owners/:id/razorpay-route-account', protect, superAdminOnly,
       vendor.razorpayLinkedAccountStatus = readiness.accountStatus === 'suspended' ? 'suspended'
         : readiness.accountStatus === 'rejected' ? 'rejected'
           : readiness.accountStatus === 'under_review' ? 'under_review' : 'submitted';
-      vendor.vendorBankVerificationStatus = 'pending';
       vendor.vendorSettlementStatus = 'pending';
       await vendor.save();
+      await VendorVerificationEvent.create({ owner: vendor._id, stage: 'razorpay', action: 'provider_status', actor: req.user.id, status: vendor.razorpayLinkedAccountStatus, reason: 'Razorpay did not confirm activated settlement eligibility.', providerReference: readiness.accountId || accountId });
       return res.status(409).json({ message: 'Razorpay has not confirmed an activated account and settlement configuration. Payouts remain blocked.' });
     }
     vendor.razorpayLinkedAccountId = readiness.accountId;
     vendor.razorpayRouteProductId = readiness.productId;
     vendor.razorpayLinkedAccountStatus = 'activated';
-    vendor.vendorBankVerificationStatus = 'verified';
     vendor.vendorSettlementStatus = 'active';
     await vendor.save();
+    await VendorVerificationEvent.create({ owner: vendor._id, stage: 'razorpay', action: 'provider_status', actor: req.user.id, status: 'activated', reason: 'Razorpay confirmed the linked account and settlement configuration.', providerReference: readiness.accountId });
     return res.json({ message: 'Razorpay confirmed the linked account and settlement configuration. Vendor payouts are enabled.', eligible: true });
   } catch (error) {
     if (error instanceof RazorpayError) return res.status(error.statusCode).json({ message: error.statusCode === 400 ? error.message : 'Could not verify this account with Razorpay. Payouts remain blocked.' });

@@ -29,6 +29,7 @@ const roomSchema = new mongoose.Schema(
     physicalRooms: [
       {
         roomNumber: { type: String, trim: true, required: true },
+        image: { type: String, trim: true, default: '' },
         floor: { type: String, trim: true, default: '' },
         maxCapacity: { type: Number, min: 1, default: 2 },
         status: { type: String, enum: ['available', 'occupied', 'reserved', 'maintenance', 'blocked'], default: 'available' },
@@ -127,6 +128,12 @@ const hotelSchema = new mongoose.Schema(
       default: '',
     },
     images: [{ type: String }], // multiple hotel photos
+    imageAssets: [{
+      url: { type: String, required: true },
+      objectKey: { type: String, default: '' },
+      isPrimary: { type: Boolean, default: false },
+      uploadedAt: { type: Date, default: Date.now },
+    }],
     bestTime: String,
     entryFee: String,
     duration: String,

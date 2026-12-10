@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { Calendar, Clock, CreditCard } from 'lucide-react';
+import { Calendar, Clock } from 'lucide-react';
 import { API_BASE } from '../../config/api';
 
 interface OrderFormData {
@@ -14,7 +13,6 @@ interface OrderFormData {
 }
 
 export default function OrderPage() {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const [formData, setFormData] = useState<OrderFormData>({
     date: '',
@@ -26,13 +24,15 @@ export default function OrderPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const response = await axios.post(`${API_BASE}/api/orders`, formData, {
+      await axios.post(`${API_BASE}/api/orders`, formData, {
         withCredentials: true
       });
       toast.success('Order placed successfully!');
       navigate('/orders');
-    } catch (error) {
-      toast.error('Failed to place order');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Failed to place order'
+        : 'Failed to place order');
     }
   };
 
@@ -99,7 +99,7 @@ export default function OrderPage() {
                   type="radio"
                   value="credit_card"
                   checked={formData.paymentMethod === 'credit_card'}
-                  onChange={(e) => setFormData({ ...formData, paymentMethod: 'credit_card' })}
+                  onChange={() => setFormData({ ...formData, paymentMethod: 'credit_card' })}
                   className="h-4 w-4 text-blue-600 focus:ring-blue-500"
                 />
                 <span className="text-gray-900">Credit Card</span>
@@ -109,7 +109,7 @@ export default function OrderPage() {
                   type="radio"
                   value="paypal"
                   checked={formData.paymentMethod === 'paypal'}
-                  onChange={(e) => setFormData({ ...formData, paymentMethod: 'paypal' })}
+                  onChange={() => setFormData({ ...formData, paymentMethod: 'paypal' })}
                   className="h-4 w-4 text-blue-600 focus:ring-blue-500"
                 />
                 <span className="text-gray-900">PayPal</span>

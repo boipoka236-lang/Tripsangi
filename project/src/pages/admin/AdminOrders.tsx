@@ -1,34 +1,47 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Search, Filter } from 'lucide-react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { API_BASE } from '../../config/api';
 
+interface AdminOrder {
+  _id: string;
+  orderType?: string;
+  user?: { name?: string };
+  hotel?: { name?: string };
+  transport?: { name?: string };
+  roomName?: string;
+  paymentMethod?: string;
+  paymentStatus?: string;
+  totalPrice?: number;
+  status?: string;
+}
+
+const getHeaders = () => {
+  const token = localStorage.getItem('token');
+  return {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    withCredentials: true,
+  };
+};
+
 export default function AdminOrders() {
-  const [orders, setOrders] = useState<any[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
 
-  const getHeaders = () => {
-    const token = localStorage.getItem('token');
-    return {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      withCredentials: true,
-    };
-  };
-
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     try {
-      const response = await axios.get(`${API_BASE}/api/admin/orders`, getHeaders());
+      const response = await axios.get<AdminOrder[]>(`${API_BASE}/api/admin/orders`, getHeaders());
       setOrders(Array.isArray(response.data) ? response.data : []);
     } catch {
       toast.error('Failed to fetch orders');
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [fetchOrders]);
 
   const updateOrderStatus = async (orderId: string, status: string) => {
     try {
@@ -40,7 +53,7 @@ export default function AdminOrders() {
     }
   };
 
-  const filteredOrders = orders.filter((order: any) => {
+  const filteredOrders = orders.filter((order) => {
     const userName = (order.user?.name || '').toLowerCase();
     const itemName = (order.hotel?.name || order.transport?.name || '').toLowerCase();
     const q = searchQuery.toLowerCase();
@@ -102,7 +115,7 @@ export default function AdminOrders() {
                 </td>
               </tr>
             ) : (
-              filteredOrders.map((order: any) => (
+              filteredOrders.map((order) => (
                 <tr key={order._id}>
                   <td className='px-6 py-4 capitalize font-medium text-gray-900 dark:text-white'>
                     {order.orderType || 'order'}

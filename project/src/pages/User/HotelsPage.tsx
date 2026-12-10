@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import type { FormEvent } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Search, MapPin, Star, Loader2, Compass } from 'lucide-react';
 import axios from 'axios';
@@ -6,9 +7,19 @@ import toast from 'react-hot-toast';
 
 import { API_BASE } from '../../config/api';
 
+interface HotelSummary {
+  _id: string;
+  name: string;
+  image?: string;
+  rating?: number | string;
+  location?: string;
+  description?: string;
+  price?: number;
+}
+
 export default function HotelsPage() {
   const { id: locationId } = useParams();
-  const [hotels, setHotels] = useState([]);
+  const [hotels, setHotels] = useState<HotelSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [priceRange, setPriceRange] = useState(10000);
@@ -29,13 +40,13 @@ export default function HotelsPage() {
         url = `${API_BASE}/api/hotels/location/${encodeURIComponent(location)}`;
       }
 
-      const response = await axios.get(url, {
+      const response = await axios.get<HotelSummary[] | { hotels?: HotelSummary[] }>(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         withCredentials: true,
       });
 
       // Ensure response.data is an array
-      const hotelData = Array.isArray(response.data) ? response.data : response.data?.hotels || [];
+      const hotelData = Array.isArray(response.data) ? response.data : response.data.hotels || [];
 
       setHotels(hotelData);
       if (location && hotelData.length > 0) {
@@ -46,7 +57,9 @@ export default function HotelsPage() {
     } catch (error) {
       console.error('Error fetching hotels:', error);
       setHotels([]); // Reset to empty array on error
-      toast.error(error.response?.data?.message || 'Failed to fetch hotels');
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Failed to fetch hotels'
+        : 'Failed to fetch hotels');
     } finally {
       setLoading(false);
     }
@@ -62,7 +75,7 @@ export default function HotelsPage() {
   }, [locationId]);
 
   // Trigger search when button is clicked or "Enter" is pressed
-  const handleSearchSubmit = (e) => {
+  const handleSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!searchTerm.trim()) {
       fetchHotels();
@@ -73,13 +86,13 @@ export default function HotelsPage() {
 
   // Price filtering remains client-side for immediate UI feedback
   const displayedHotels = Array.isArray(hotels)
-    ? hotels.filter((h) => h.price && h.price <= priceRange)
+    ? hotels.filter((hotel) => typeof hotel.price === 'number' && hotel.price <= priceRange)
     : [];
 
   return (
     <div className='min-h-screen bg-white dark:bg-gray-900 pb-12'>
       {/* Hero Section */}
-      <div className='relative bg-gradient-to-r from-blue-600 to-blue-500 dark:from-blue-900 dark:to-blue-800 py-20 mb-8'>
+      <div className='relative mb-8 bg-gradient-to-r from-blue-600 to-blue-500 py-12 dark:from-blue-900 dark:to-blue-800 sm:py-20'>
         <div className='absolute inset-0 overflow-hidden opacity-20'>
           <img
             src='https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1920&q=80'
@@ -88,14 +101,14 @@ export default function HotelsPage() {
           />
         </div>
         <div className='relative max-w-7xl mx-auto px-4 text-center'>
-          <h1 className='text-4xl md:text-6xl font-extrabold text-white mb-6'>
+          <h1 className='mb-6 text-3xl font-extrabold text-white sm:text-4xl md:text-6xl'>
             Find Your Perfect <span className='text-yellow-300'>Stay</span>
           </h1>
 
           {/* Search Bar with Submit Handler */}
           <form
             onSubmit={handleSearchSubmit}
-            className='max-w-3xl mx-auto bg-white dark:bg-gray-800 p-2 rounded-full shadow-2xl flex items-center'
+            className='mx-auto flex max-w-3xl items-center rounded-2xl bg-white p-2 shadow-2xl dark:bg-gray-800 sm:rounded-full'
           >
             <div className='pl-4 text-gray-400 dark:text-gray-500'>
               <Search className='h-6 w-6' />
@@ -105,11 +118,11 @@ export default function HotelsPage() {
               placeholder='Where do you want to go? (e.g. Darjeeling)'
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className='w-full px-4 py-3 rounded-full bg-transparent text-gray-900 dark:text-white focus:outline-none placeholder-gray-500 dark:placeholder-gray-400'
+              className='min-w-0 w-full rounded-full bg-transparent px-3 py-3 text-gray-900 placeholder-gray-500 focus:outline-none dark:text-white dark:placeholder-gray-400 sm:px-4'
             />
             <button
               type='submit'
-              className='bg-blue-600 dark:bg-blue-700 hover:bg-blue-700 dark:hover:bg-blue-800 text-white px-6 py-2 rounded-full transition-all font-semibold mr-1'
+              className='mr-1 rounded-full bg-blue-600 px-4 py-2 font-semibold text-white transition-all hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-800 sm:px-6'
             >
               Search
             </button>
@@ -130,7 +143,7 @@ export default function HotelsPage() {
       <div className='max-w-7xl mx-auto px-4'>
         {/* Filters and Header */}
         <div className='flex flex-col md:flex-row justify-between items-center mb-8 gap-4'>
-          <div className='flex items-center gap-4 bg-white dark:bg-gray-800 px-4 py-3 rounded-lg shadow-sm border border-gray-100 dark:border-gray-700'>
+          <div className='flex w-full flex-wrap items-center gap-3 rounded-lg border border-gray-100 bg-white px-4 py-3 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:w-auto sm:gap-4'>
             <span className='text-sm text-gray-600 dark:text-gray-400 font-medium'>
               Max Price:{' '}
               <span className='text-blue-600 dark:text-blue-400 font-bold'>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Wifi,
   Tv,
@@ -63,7 +63,7 @@ const RoomsPage = () => {
         ...prev,
         [roomId]: data.available ? 'available' : 'booked',
       }));
-    } catch (err) {
+    } catch {
       setAvailabilityStatus((prev) => ({ ...prev, [roomId]: 'error' }));
     }
   };

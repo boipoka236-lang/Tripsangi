@@ -5,15 +5,34 @@ import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
 import HotelManagerInvitation from '../models/HotelManagerInvitation.js';
 import HotelOrder from '../models/Order/HotelOrder.js';
 import UserModel from '../models/UserModel.js';
+import HotelOwnerCompliance from '../models/HotelOwnerCompliance.js';
+import HotelOwnerBankVerification from '../models/HotelOwnerBankVerification.js';
+import { isKycApproved, publicKycStatus } from '../services/vendorVerificationWorkflow.js';
 import { splitAmountPaise, requireHotelMarketplaceVendor } from '../services/marketplaceFinance.js';
 import { getVendorPayoutReadiness } from '../services/marketplaceFinance.js';
 import { fetchRazorpayLinkedAccountReadiness, isValidRazorpayPaymentSignature } from '../services/razorpay.js';
 import { hasHotelManagerAccess, hotelOwnerIds, hotelOwnerQuery, isHotelOwner } from '../services/hotelAccess.js';
 import { normalizeInternationalPhone } from '../services/phone.js';
-import { encryptOwnerPan, maskEncryptedOwnerPan } from '../services/secureOwnerDocuments.js';
+import { decryptOwnerDocumentBuffer, encryptOwnerDocumentBuffer, encryptOwnerPan, maskEncryptedOwnerPan } from '../services/secureOwnerDocuments.js';
 import { isSellablePhysicalRoom, recordRoomCheckout, setRoomHousekeeping } from '../services/hotelRoomOperations.js';
 
 describe('hotel owner and manager security invariants', () => {
+  it('keeps bank and Route setup locked until an administrator-approved KYC record exists', () => {
+    for (const status of [undefined, 'not_submitted', 'pending', 'rejected']) assert.equal(isKycApproved(status), false);
+    assert.equal(isKycApproved('verified'), true);
+    assert.equal(publicKycStatus('verified'), 'approved');
+    assert.equal(publicKycStatus('pending'), 'pending');
+    assert.equal(publicKycStatus('rejected'), 'rejected');
+    assert.equal(publicKycStatus(undefined), 'not_submitted');
+  });
+
+  it('keeps bank verification owner-scoped and excludes encrypted details from ordinary queries', () => {
+    for (const field of ['holderEncrypted', 'accountNumberEncrypted', 'ifscEncrypted', 'bankNameEncrypted']) {
+      assert.equal(HotelOwnerBankVerification.schema.path(field).options.select, false);
+    }
+    assert.ok(HotelOwnerBankVerification.schema.indexes().some(([keys, options]) => options.unique && Object.hasOwn(keys, 'owner')));
+  });
+
   it('accepts international manager phone formats and rejects local-only numbers', () => {
     assert.equal(normalizeInternationalPhone('+91 98765 43210'), '+919876543210');
     assert.equal(normalizeInternationalPhone('+1 (415) 555-0123'), '+14155550123');
@@ -54,6 +73,9 @@ describe('hotel owner and manager security invariants', () => {
   it('keeps payouts blocked unless both TripSangi checks and Route are ready', () => {
     const vendor = { vendorKycStatus: 'verified', vendorBankVerificationStatus: 'verified', razorpayLinkedAccountStatus: 'activated', vendorSettlementStatus: 'active', razorpayLinkedAccountId: 'acc_test' };
     assert.equal(getVendorPayoutReadiness(vendor, 'verified', true, true).payoutsBlocked, false);
+    const hotelVendor = { ...vendor, role: 'hotel_owner' };
+    assert.equal(getVendorPayoutReadiness(hotelVendor, 'verified', true, true, 'pending').payoutsBlocked, true);
+    assert.equal(getVendorPayoutReadiness(hotelVendor, 'verified', true, true, 'verified').payoutsBlocked, false);
     assert.equal(getVendorPayoutReadiness(vendor, 'pending', true).payoutsBlocked, true);
     assert.equal(getVendorPayoutReadiness(vendor, 'verified', false, true).payoutsBlocked, true);
     const statuses = [
@@ -73,6 +95,8 @@ describe('hotel owner and manager security invariants', () => {
   it('uses a sole owner-array entry as the payout owner and rejects ambiguous multi-owner payout routing', async () => {
     const original = {
       findById: UserModel.findById,
+      findCompliance: HotelOwnerCompliance.findOne,
+      findBankVerification: HotelOwnerBankVerification.findOne,
       routeEnabled: process.env.RAZORPAY_ROUTE_ENABLED,
       keyId: process.env.RAZORPAY_KEY_ID,
       keySecret: process.env.RAZORPAY_KEY_SECRET,
@@ -89,6 +113,8 @@ describe('hotel owner and manager security invariants', () => {
       save: async () => undefined,
     };
     UserModel.findById = () => ({ select: async () => vendor });
+    HotelOwnerCompliance.findOne = () => ({ select: () => ({ lean: async () => ({ documentsStatus: 'verified' }) }) });
+    HotelOwnerBankVerification.findOne = () => ({ select: () => ({ lean: async () => ({ status: 'verified' }) }) });
     globalThis.fetch = async () => ({ ok: true, json: async () => globalThis.fetch.count++ === 0
       ? { id: 'acc_test', status: 'activated' }
       : { id: 'acc_prd_test', status: 'activated', active_configuration: { settlements: { account_number: 'private' } } } });
@@ -105,6 +131,8 @@ describe('hotel owner and manager security invariants', () => {
       );
     } finally {
       UserModel.findById = original.findById;
+      HotelOwnerCompliance.findOne = original.findCompliance;
+      HotelOwnerBankVerification.findOne = original.findBankVerification;
       globalThis.fetch = original.fetch;
       if (original.routeEnabled === undefined) delete process.env.RAZORPAY_ROUTE_ENABLED; else process.env.RAZORPAY_ROUTE_ENABLED = original.routeEnabled;
       if (original.keyId === undefined) delete process.env.RAZORPAY_KEY_ID; else process.env.RAZORPAY_KEY_ID = original.keyId;
@@ -169,6 +197,21 @@ describe('hotel owner and manager security invariants', () => {
       const encrypted = encryptOwnerPan('ABCDE1234F');
       assert.notEqual(encrypted, 'ABCDE1234F');
       assert.equal(maskEncryptedOwnerPan(encrypted), '••••••234F');
+    } finally {
+      if (prior === undefined) delete process.env.VENDOR_PII_ENCRYPTION_KEY;
+      else process.env.VENDOR_PII_ENCRYPTION_KEY = prior;
+    }
+  });
+
+  it('encrypts document bytes before retrieving the GCM authentication tag and rejects tampering', () => {
+    const prior = process.env.VENDOR_PII_ENCRYPTION_KEY;
+    process.env.VENDOR_PII_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
+    try {
+      const original = Buffer.from('%PDF-test private document');
+      const encrypted = encryptOwnerDocumentBuffer(original);
+      assert.deepEqual(decryptOwnerDocumentBuffer(encrypted), original);
+      encrypted[encrypted.length - 1] ^= 1;
+      assert.throws(() => decryptOwnerDocumentBuffer(encrypted));
     } finally {
       if (prior === undefined) delete process.env.VENDOR_PII_ENCRYPTION_KEY;
       else process.env.VENDOR_PII_ENCRYPTION_KEY = prior;

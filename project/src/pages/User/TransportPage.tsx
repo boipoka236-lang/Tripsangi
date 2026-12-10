@@ -9,7 +9,6 @@ import {
   ArrowRight,
   MapPin,
   Car,
-  Zap,
   Star,
   Clock,
   Plus,
@@ -332,8 +331,10 @@ export default function TransportPage() {
         currentLocation: '',
       });
       toast.success('Personal vehicle saved to your garage!');
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to add vehicle');
+    } catch (error: unknown) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Failed to add vehicle'
+        : 'Failed to add vehicle');
     }
   };
 

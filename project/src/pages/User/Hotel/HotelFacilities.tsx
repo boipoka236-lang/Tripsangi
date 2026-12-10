@@ -1,11 +1,11 @@
 // pages/Facilities.tsx
-import { Coffee, Car, Wind, Lock, Clock } from 'lucide-react';
+import { Coffee, Car, Wind, Lock, Clock, Wifi } from 'lucide-react';
 
 const Facilities = () => (
-  <div className='py-20 px-6 max-w-4xl mx-auto'>
+  <div className='mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-20'>
     <section className='mb-16 text-center'>
-      <h2 className='text-4xl font-bold mb-6'>About Us</h2>
-      <p className='text-lg text-gray-600 leading-relaxed'>
+        <h2 className='mb-6 text-3xl font-bold sm:text-4xl'>About Us</h2>
+      <p className='text-base leading-relaxed text-gray-600 sm:text-lg'>
         We provide comfortable, affordable, and safe accommodation for families, couples, and
         business travelers. Our rooms are designed to give you a peaceful stay with modern
         facilities.
