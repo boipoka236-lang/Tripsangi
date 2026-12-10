@@ -28,7 +28,7 @@ export default function AdminLayout() {
   }
 
   /* 🔒 Protect admin routes */
-  if (!user || !['admin', 'superadmin'].includes(user.role)) {
+  if (!user || !['admin', 'hotel_owner', 'superadmin'].includes(user.role)) {
     return <Navigate to='/login' replace />;
   }
 
@@ -46,33 +46,45 @@ export default function AdminLayout() {
       </div>
 
       <nav className='flex-1 p-4 space-y-2 overflow-y-auto'>
-        <AdminLink to='/admin/dashboard' icon={<LayoutDashboard />} onClick={() => setSidebarOpen(false)}>
-          Dashboard
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/dashboard' icon={<LayoutDashboard />} onClick={() => setSidebarOpen(false)}>
+            Dashboard
+          </AdminLink>
+        )}
 
-        <AdminLink to='/admin/locations' icon={<MapPin />} onClick={() => setSidebarOpen(false)}>
-          Locations
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/locations' icon={<MapPin />} onClick={() => setSidebarOpen(false)}>
+            Locations
+          </AdminLink>
+        )}
 
         <AdminLink to='/admin/hotels' icon={<Hotel />} onClick={() => setSidebarOpen(false)}>
           Hotels
         </AdminLink>
 
-        <AdminLink to='/admin/transports' icon={<Bus />} onClick={() => setSidebarOpen(false)}>
-          Transports
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/transports' icon={<Bus />} onClick={() => setSidebarOpen(false)}>
+            Transports
+          </AdminLink>
+        )}
 
-        <AdminLink to='/admin/tourist-spots' icon={<Camera />} onClick={() => setSidebarOpen(false)}>
-          Tourist Spots
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/tourist-spots' icon={<Camera />} onClick={() => setSidebarOpen(false)}>
+            Tourist Spots
+          </AdminLink>
+        )}
 
-        <AdminLink to='/admin/orders' icon={<ShoppingBag />} onClick={() => setSidebarOpen(false)}>
-          Orders
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/orders' icon={<ShoppingBag />} onClick={() => setSidebarOpen(false)}>
+            Orders
+          </AdminLink>
+        )}
 
-        <AdminLink to='/admin/nearest-hotels' icon={<Compass />} onClick={() => setSidebarOpen(false)}>
-          Nearest Hotels
-        </AdminLink>
+        {user.role !== 'hotel_owner' && (
+          <AdminLink to='/admin/nearest-hotels' icon={<Compass />} onClick={() => setSidebarOpen(false)}>
+            Nearest Hotels
+          </AdminLink>
+        )}
 
         {user.role === 'superadmin' && (
           <AdminLink to='/superadmin' icon={<ShieldAlert />} onClick={() => setSidebarOpen(false)}>

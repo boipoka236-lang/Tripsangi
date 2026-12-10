@@ -27,6 +27,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useAuth } from '../../contexts/AuthContext';
+import TransportRoutePlanner from './TransportRoutePlanner';
 
 const userLiveIcon = L.divIcon({
   className: 'transport-user-marker',
@@ -60,15 +61,31 @@ interface TransportOption {
   name: string;
   from: string;
   to: string;
-  fromCoords: { lat: number; lng: number };
-  departure: string;
-  arrival: string;
+  fromCoords?: { lat: number; lng: number };
+  departure?: string;
+  arrival?: string;
   duration: string;
   price: number;
-  rating: number;
+  rating?: number;
   amenities: string[];
   seats: number;
+  availability: boolean;
   isFromDb?: boolean;
+}
+
+const normalize = (value: unknown): string => String(value ?? '').toLowerCase().trim();
+
+interface ApiTransport {
+  _id?: unknown;
+  type?: unknown;
+  name?: unknown;
+  from?: unknown;
+  to?: unknown;
+  duration?: unknown;
+  price?: unknown;
+  stopage?: unknown;
+  seats?: unknown;
+  availability?: unknown;
 }
 
 interface UserVehicle {
@@ -83,114 +100,6 @@ interface UserVehicle {
   currentLocation?: string;
   isAvailable: boolean;
 }
-
-const CURATED_TRANSPORTS: TransportOption[] = [
-  {
-    id: 'cur-1',
-    type: 'Bus',
-    name: 'GreenLine Paribahan',
-    from: 'Kolkata',
-    fromCoords: { lat: 22.5726, lng: 88.3639 },
-    to: 'Darjeeling',
-    departure: '20:00',
-    arrival: '08:00',
-    duration: '12h',
-    price: 1500,
-    rating: 4.2,
-    amenities: ['AC', 'Sleeper', 'Snacks'],
-    seats: 12,
-  },
-  {
-    id: 'cur-2',
-    type: 'Train',
-    name: 'Vande Bharat Express',
-    from: 'Howrah',
-    fromCoords: { lat: 22.5958, lng: 88.2636 },
-    to: 'New Jalpaiguri',
-    departure: '05:55',
-    arrival: '13:25',
-    duration: '7h 30m',
-    price: 2500,
-    rating: 4.8,
-    amenities: ['AC', 'Meals', 'Wifi'],
-    seats: 45,
-  },
-  {
-    id: 'cur-3',
-    type: 'Flight',
-    name: 'IndiGo 6E-534',
-    from: 'Kolkata',
-    fromCoords: { lat: 22.6548, lng: 88.4467 },
-    to: 'Bagdogra',
-    departure: '10:00',
-    arrival: '11:10',
-    duration: '1h 10m',
-    price: 4500,
-    rating: 4.5,
-    amenities: ['Economy', 'Fastest'],
-    seats: 8,
-  },
-  {
-    id: 'cur-4',
-    type: 'Bus',
-    name: 'Shyamoli Yatri Paribahan',
-    from: 'Kolkata',
-    fromCoords: { lat: 22.5726, lng: 88.3639 },
-    to: 'Digha',
-    departure: '07:00',
-    arrival: '11:30',
-    duration: '4h 30m',
-    price: 500,
-    rating: 4.0,
-    amenities: ['AC', 'Seater'],
-    seats: 20,
-  },
-  {
-    id: 'cur-5',
-    type: 'Train',
-    name: 'Tamralipta Express',
-    from: 'Howrah',
-    fromCoords: { lat: 22.5958, lng: 88.2636 },
-    to: 'Digha',
-    departure: '06:40',
-    arrival: '10:00',
-    duration: '3h 20m',
-    price: 180,
-    rating: 4.1,
-    amenities: ['Chair Car'],
-    seats: 120,
-  },
-  {
-    id: 'cur-6',
-    type: 'Auto',
-    name: 'City Auto Service',
-    from: 'Ultadanga',
-    fromCoords: { lat: 22.5965, lng: 88.3976 },
-    to: 'Salt Lake',
-    departure: 'Frequent',
-    arrival: '20m later',
-    duration: '20m',
-    price: 20,
-    rating: 4.0,
-    amenities: ['Shared'],
-    seats: 3,
-  },
-  {
-    id: 'cur-7',
-    type: 'E-Rickshaw',
-    name: 'Local Toto',
-    from: 'Howrah Station',
-    fromCoords: { lat: 22.5838, lng: 88.3426 },
-    to: 'Nearby Market',
-    departure: 'Anytime',
-    arrival: '10m later',
-    duration: '10m',
-    price: 10,
-    rating: 4.3,
-    amenities: ['Eco-friendly'],
-    seats: 4,
-  },
-];
 
 const deg2rad = (deg: number) => deg * (Math.PI / 180);
 const getDistanceKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -219,7 +128,9 @@ export default function TransportPage() {
   const [fromSearch, setFromSearch] = useState('');
   const [toSearch, setToSearch] = useState('');
   const [selectedType, setSelectedType] = useState('All');
-  const [transports, setTransports] = useState<TransportOption[]>(CURATED_TRANSPORTS);
+  const [transports, setTransports] = useState<TransportOption[]>([]);
+  const [transportLoading, setTransportLoading] = useState(true);
+  const [transportError, setTransportError] = useState('');
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number }>({
     lat: 22.5726,
     lng: 88.3639,
@@ -231,7 +142,6 @@ export default function TransportPage() {
   const [bookingDate, setBookingDate] = useState(() =>
     new Date(Date.now() + 86400000).toISOString().split('T')[0],
   );
-  const [bookingPayment, setBookingPayment] = useState<'card' | 'upi' | 'cash'>('upi');
 
   // User Vehicle states
   const [myVehicles, setMyVehicles] = useState<UserVehicle[]>([]);
@@ -286,30 +196,60 @@ export default function TransportPage() {
 
   // Fetch backend transports
   useEffect(() => {
-    axios
-      .get(`${API_BASE}/api/transport`)
-      .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          const dbMapped: TransportOption[] = res.data.map((t: any) => ({
-            id: t._id,
-            type: t.type ? t.type.charAt(0).toUpperCase() + t.type.slice(1) : 'Bus',
-            name: t.name,
-            from: t.from,
-            to: t.to,
-            fromCoords: { lat: 22.5726, lng: 88.3639 },
-            departure: 'Scheduled',
-            arrival: 'Scheduled',
-            duration: t.duration || 'N/A',
-            price: t.price || 0,
-            rating: 4.4,
-            amenities: Array.isArray(t.stopage) ? t.stopage : [],
-            seats: t.seats || 10,
+    let cancelled = false;
+    const fetchTransports = async () => {
+      setTransportLoading(true);
+      setTransportError('');
+      try {
+        const response = await axios.get<unknown>(`${API_BASE}/api/transport`);
+        if (!Array.isArray(response.data)) throw new Error('Unexpected transport response');
+        const validRecords = response.data.filter((record): record is ApiTransport => {
+          if (!record || typeof record !== 'object') return false;
+          const item = record as ApiTransport;
+          return (
+            typeof item._id === 'string' &&
+            typeof item.type === 'string' &&
+            typeof item.name === 'string' &&
+            typeof item.from === 'string' &&
+            typeof item.to === 'string' &&
+            typeof item.price === 'number'
+          );
+        });
+        const dbMapped = validRecords.map((t): TransportOption => {
+          const rawType = t.type as string;
+          const typeLabels: Record<string, string> = { '4wheeler': 'Car', toto: 'Toto' };
+          const amenities = Array.isArray(t.stopage)
+            ? t.stopage.filter((item): item is string => typeof item === 'string')
+            : [];
+          return {
+            id: t._id as string,
+            type: typeLabels[rawType] ?? rawType.charAt(0).toUpperCase() + rawType.slice(1),
+            name: t.name as string,
+            from: t.from as string,
+            to: t.to as string,
+            duration: typeof t.duration === 'string' ? t.duration : 'Not provided',
+            price: t.price as number,
+            amenities,
+            seats: typeof t.seats === 'number' ? t.seats : 0,
+            availability: t.availability !== false,
             isFromDb: true,
-          }));
-          setTransports([...dbMapped, ...CURATED_TRANSPORTS]);
+          };
+        });
+        if (!cancelled) setTransports(dbMapped.filter((transport) => transport.availability));
+      } catch (error) {
+        console.error('Failed to load transports', error);
+        if (!cancelled) {
+          setTransports([]);
+          setTransportError('Transport options could not be loaded. Please try again.');
         }
-      })
-      .catch(() => {});
+      } finally {
+        if (!cancelled) setTransportLoading(false);
+      }
+    };
+    void fetchTransports();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Fetch User Vehicles
@@ -419,20 +359,20 @@ export default function TransportPage() {
     }
   };
 
-  let filteredTransport = transports.filter(
-    (t) =>
-      (selectedType === 'All' || t.type.toLowerCase() === selectedType.toLowerCase()) &&
-      t.from.toLowerCase().includes(fromSearch.toLowerCase()) &&
-      t.to.toLowerCase().includes(toSearch.toLowerCase()),
-  );
+  let filteredTransport = (Array.isArray(transports) ? transports : []).filter((t) => {
+    if (!t) return false;
+    const type = normalize(t.type);
+    const from = normalize(fromSearch);
+    const to = normalize(toSearch);
+    const amenities = Array.isArray(t.amenities) ? t.amenities : [];
+    return (
+      (selectedType === 'All' || type === normalize(selectedType)) &&
+      (normalize(t.from).includes(from) || amenities.some((item) => normalize(item).includes(from))) &&
+      (normalize(t.to).includes(to) || amenities.some((item) => normalize(item).includes(to)))
+    );
+  });
 
-  if (userLocation) {
-    filteredTransport = [...filteredTransport].sort((a, b) => {
-      const distA = getDistanceKm(userLocation.lat, userLocation.lng, a.fromCoords.lat, a.fromCoords.lng);
-      const distB = getDistanceKm(userLocation.lat, userLocation.lng, b.fromCoords.lat, b.fromCoords.lng);
-      return distA - distB;
-    });
-  }
+  filteredTransport = [...filteredTransport];
 
   const activeVehicle = myVehicles.find((v) => v._id === selectedVehicleId) || myVehicles[0];
   const estimatedFuelUnits = activeVehicle
@@ -497,10 +437,11 @@ export default function TransportPage() {
 
         {activeMode === 'public' ? (
           <>
+            <TransportRoutePlanner />
             {/* Search Widget */}
             <div className='bg-white dark:bg-[#061122] p-6 rounded-2xl shadow-xl border border-gray-100 dark:border-gray-800'>
               <div className='flex gap-2 overflow-x-auto pb-4 mb-4 border-b border-gray-100 dark:border-gray-800'>
-                {['All', 'Bus', 'Train', 'Flight', 'Auto', 'E-Rickshaw'].map((type) => (
+                {['All', 'Bus', 'Train', 'Taxi', 'Bike', 'Car', 'Toto', 'Flight', 'Ship', 'Boat'].map((type) => (
                   <button
                     key={type}
                     onClick={() => setSelectedType(type)}
@@ -513,8 +454,7 @@ export default function TransportPage() {
                     {type === 'Bus' && <Bus className='h-4 w-4' />}
                     {type === 'Train' && <Train className='h-4 w-4' />}
                     {type === 'Flight' && <Plane className='h-4 w-4' />}
-                    {type === 'Auto' && <Car className='h-4 w-4' />}
-                    {type === 'E-Rickshaw' && <Zap className='h-4 w-4' />}
+                    {['Taxi', 'Bike', 'Car', 'Toto'].includes(type) && <Car className='h-4 w-4' />}
                     {type === 'All' && <Search className='h-4 w-4' />}
                     {type}
                   </button>
@@ -559,9 +499,13 @@ export default function TransportPage() {
             </div>
 
             {/* Nearest Location Road Map */}
-            {(() => {
+            {filteredTransport.some((transport) => transport.fromCoords) && (() => {
+              const mappedTransports = filteredTransport.filter(
+                (transport): transport is TransportOption & { fromCoords: { lat: number; lng: number } } =>
+                  Boolean(transport.fromCoords),
+              );
               const nearestHub =
-                filteredTransport.find((t) => t.id === selectedHubId) || filteredTransport[0];
+                mappedTransports.find((t) => t.id === selectedHubId) || mappedTransports[0];
               const nearestDistKm = nearestHub
                 ? getDistanceKm(
                     userLocation.lat,
@@ -624,7 +568,7 @@ export default function TransportPage() {
                           <strong>Your Current Location</strong>
                         </Popup>
                       </Marker>
-                      {filteredTransport.map((hub) => (
+                      {mappedTransports.map((hub) => (
                         <Marker
                           key={`hub-${hub.id}`}
                           position={[hub.fromCoords.lat, hub.fromCoords.lng]}
@@ -660,9 +604,23 @@ export default function TransportPage() {
             })()}
 
             {/* Transport Results */}
+            {transportLoading && (
+              <p className='py-8 text-center text-sm text-gray-500'>Loading available transport options...</p>
+            )}
+            {!transportLoading && transportError && (
+              <div role='alert' className='py-8 text-center text-sm text-red-600 dark:text-red-400'>
+                {transportError}
+                <button type='button' onClick={() => window.location.reload()} className='ml-2 underline'>
+                  Retry
+                </button>
+              </div>
+            )}
+            {!transportLoading && !transportError && filteredTransport.length === 0 && (
+              <p className='py-8 text-center text-sm text-gray-500'>No matching transport options are currently available.</p>
+            )}
             <div className='grid grid-cols-1 md:grid-cols-2 gap-5'>
               {filteredTransport.map((t) => {
-                const distKm = userLocation
+                const distKm = userLocation && t.fromCoords
                   ? getDistanceKm(userLocation.lat, userLocation.lng, t.fromCoords.lat, t.fromCoords.lng)
                   : null;
                 return (
@@ -681,12 +639,24 @@ export default function TransportPage() {
                           <ArrowRight className='h-3.5 w-3.5' />
                           <span>{t.to}</span>
                         </p>
+                        {t.amenities && t.amenities.length > 0 && (
+                          <div className='flex flex-wrap gap-1.5 mt-2'>
+                            {t.amenities.map((stop, idx) => (
+                              <span
+                                key={idx}
+                                className='text-[11px] px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+                              >
+                                {stop}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className='text-right'>
                         <p className='text-2xl font-extrabold text-blue-600 dark:text-blue-400'>₹{t.price}</p>
                         <p className='text-xs text-gray-500 flex items-center justify-end gap-1 mt-1'>
                           <Star className='h-3 w-3 text-yellow-500 fill-yellow-500' />
-                          {t.rating}
+                          {typeof t.rating === 'number' ? t.rating : 'Not rated'}
                         </p>
                       </div>
                     </div>
@@ -694,14 +664,14 @@ export default function TransportPage() {
                     <div className='flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100 dark:border-gray-800 text-xs text-gray-500 dark:text-gray-400'>
                       <span className='flex items-center gap-1'>
                         <Clock className='h-3.5 w-3.5' />
-                        {t.duration} ({t.departure} - {t.arrival})
+                        {t.duration}
                       </span>
                       {distKm !== null && (
                         <span className='text-green-600 dark:text-green-400 font-semibold'>
                           {distKm} km from you
                         </span>
                       )}
-                      <span>{t.seats} seats left</span>
+                      {t.seats > 0 && <span>{t.seats} seats available</span>}
                       <button
                         type='button'
                         onClick={() => setBookingTransport(t)}
@@ -962,27 +932,30 @@ export default function TransportPage() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 const token = localStorage.getItem('token');
-                if (bookingTransport.isFromDb && token) {
-                  try {
-                    await axios.post(
-                      `${API_BASE}/api/orders/transports`,
-                      {
-                        transportId: bookingTransport.id,
-                        travelDate: bookingDate,
-                        seats: bookingSeats,
-                      },
-                      { headers: { Authorization: `Bearer ${token}` }, withCredentials: true },
-                    );
-                  } catch {
-                    // Fallback toast below
-                  }
+                if (!token || !bookingTransport.isFromDb) {
+                  toast.error('Please sign in to request a transport booking.');
+                  return;
                 }
-                toast.success(
-                  `Confirmed ${bookingSeats} seat(s) on ${bookingTransport.name} (₹${
-                    bookingTransport.price * bookingSeats
-                  } via ${bookingPayment.toUpperCase()})!`,
-                );
-                setBookingTransport(null);
+                try {
+                  const response = await axios.post(
+                    `${API_BASE}/api/orders/transports`,
+                    {
+                      transportId: bookingTransport.id,
+                      travelDate: bookingDate,
+                      passengers: bookingSeats,
+                    },
+                    { headers: { Authorization: `Bearer ${token}` }, withCredentials: true },
+                  );
+                  toast.success(
+                    `Booking request submitted (${response.data.status ?? 'pending'}). Total: ₹${
+                      response.data.totalPrice ?? bookingTransport.price * bookingSeats
+                    }. Payment has not been processed.`,
+                  );
+                  setBookingTransport(null);
+                } catch (error) {
+                  console.error('Transport booking request failed', error);
+                  toast.error('Booking request failed. Please review availability and try again.');
+                }
               }}
               className='space-y-3'
             >
@@ -1009,18 +982,6 @@ export default function TransportPage() {
                   />
                 </div>
               </div>
-              <div>
-                <label className='block text-xs text-gray-500 mb-1'>Payment Method</label>
-                <select
-                  value={bookingPayment}
-                  onChange={(e) => setBookingPayment(e.target.value as any)}
-                  className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm'
-                >
-                  <option value='upi'>UPI</option>
-                  <option value='card'>Card</option>
-                  <option value='cash'>Pay at Boarding</option>
-                </select>
-              </div>
               <div className='flex justify-between font-bold text-gray-900 dark:text-white pt-2'>
                 <span>Total Fare</span>
                 <span className='text-blue-600'>
@@ -1031,7 +992,7 @@ export default function TransportPage() {
                 type='submit'
                 className='w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold'
               >
-                Confirm & Pay
+                Submit Booking Request
               </button>
             </form>
           </div>

@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
 /* ---------- CONTEXTS ---------- */
@@ -20,6 +20,11 @@ import HotelDetailsPage from './pages/User/HotelDetailsPage';
 import TouristPlacesPage from './pages/User/TouristPlacesPage';
 import NearestHotelsPage from './pages/User/NearestHotelsPage';
 import HotelManagerDashboard from './pages/HotelManager/HotelManagerDashboard';
+import HotelOwnerDashboard from './pages/HotelOwner/HotelOwnerDashboard';
+import HotelOwnerRegistration from './pages/HotelOwner/HotelOwnerRegistration';
+import AcceptManagerInvitation from './pages/HotelOwner/AcceptManagerInvitation';
+import VehicleOwnerDashboard from './pages/VehicleOwner/VehicleOwnerDashboard';
+import PrivateRoute from './components/PrivateRoute';
 
 /* ---------- AUTH PAGES ---------- */
 import Login from './pages/Login/Login';
@@ -65,7 +70,13 @@ function App() {
               <Route path='/tourist-places' element={<TouristPlacesPage />} />
 
               {/* ---------- HOTEL MANAGER ROUTES ---------- */}
-              <Route path='/hotel-manager' element={<HotelManagerDashboard />} />
+              <Route path='/hotel-manager' element={<PrivateRoute allowedRoles={['hotel_manager']}><HotelManagerDashboard /></PrivateRoute>} />
+              <Route path='/hotel-manager/dashboard' element={<PrivateRoute allowedRoles={['hotel_manager']}><HotelManagerDashboard /></PrivateRoute>} />
+              <Route path='/hotel-manager/invitations/accept' element={<AcceptManagerInvitation />} />
+              <Route path='/hotel-owner/dashboard' element={<PrivateRoute allowedRoles={['hotel_owner']}><Navigate to='/hotel-owner/dashboard/home' replace /></PrivateRoute>} />
+              <Route path='/hotel-owner/dashboard/:section' element={<PrivateRoute allowedRoles={['hotel_owner']}><HotelOwnerDashboard /></PrivateRoute>} />
+              <Route path='/vehicle-owner/dashboard' element={<PrivateRoute allowedRoles={['vehicle_owner']}><VehicleOwnerDashboard /></PrivateRoute>} />
+              <Route path='/register/hotel-owner' element={<HotelOwnerRegistration />} />
 
               {/* ---------- AUTH ---------- */}
               <Route path='/login' element={<Login />} />

@@ -25,10 +25,16 @@ export const checkPermission = (permission) => {
       }
     }
 
+    // Hotel owners can use only the hotel-management module; route handlers
+    // still enforce ownership on every hotel resource.
+    if (req.user.role === 'hotel_owner' && permission === 'hotels') {
+      return next();
+    }
+
     return res.status(403).json({
       message: 'Permission denied',
       requiredPermission: permission,
     });
   };
 };
- 
+

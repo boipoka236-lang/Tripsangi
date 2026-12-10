@@ -102,13 +102,14 @@ export default function AdminTransports() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const payload = {
+    const payload: any = {
       ...form,
       price: Number(form.price),
-      seats: Number(form.seats),
-      images: form.images.split(',').map((i) => i.trim()),
-      stopage: form.stopage.split(',').map((s) => s.trim()),
+      seats: Number(form.seats) || 0,
+      images: form.images.split(',').map((i) => i.trim()).filter(Boolean),
+      stopage: form.stopage.split(',').map((s) => s.trim()).filter(Boolean),
     };
+    if (!payload.location) delete payload.location;
 
     try {
       if (editing) {
@@ -220,7 +221,12 @@ export default function AdminTransports() {
                 <td className='p-3'>{t.name}</td>
                 <td className='p-3 uppercase'>{t.type}</td>
                 <td className='p-3'>
-                  {t.from} → {t.to}
+                  <p className='font-medium'>
+                    {t.from} → {t.to}
+                  </p>
+                  {t.stopage?.length > 0 && (
+                    <p className='text-xs text-gray-500'>Stops: {t.stopage.join(' • ')}</p>
+                  )}
                 </td>
                 <td className='p-3'>₹{t.price}</td>
                 <td className='p-3'>{t.seats}</td>

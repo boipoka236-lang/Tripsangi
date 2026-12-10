@@ -3,7 +3,7 @@ import User from '../../models/UserModel.js';
 import { auth as protect } from '../../middleware/auth.js';
 
 import jwt from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import upload from '../../middleware/uploadMiddleware.js'; // multer + cloudinary
 import Memory from '../../models/Memory.js';
 
@@ -12,40 +12,39 @@ const router = express.Router();
 /* -------------------- REGISTER USER -------------------- */
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password } = req.body;
-
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    if (!name || name.length > 120 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 6 || !/^\+[1-9]\d{7,14}$/.test(phone)) {
+      return res.status(400).json({ message: 'Provide a name, valid email, password of at least 6 characters, and phone with country code.' });
+    }
     const userExists = await User.findOne({ email });
     if (userExists) return res.status(400).json({ message: 'User already exists' });
-
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    const user = await User.create({ name, email, password: hashedPassword });
-    res.status(201).json({ message: 'User registered successfully', user });
+    const user = await User.create({ name, email, password, phone, homeLocation: { city: 'Not provided', country: 'India' } });
+    return res.status(201).json({ message: 'User registered successfully', user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role } });
   } catch (error) {
-    console.error('Error registering user:', error);
-    res.status(500).json({ message: 'Internal Server Error' });
+    if (error?.code === 11000) return res.status(409).json({ message: 'An account with this email already exists.' });
+    console.error('User registration failed:', error.message);
+    return res.status(500).json({ message: 'Could not register user.' });
   }
 });
 
 /* -------------------- LOGIN USER -------------------- */
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
-    const user = await User.findOne({ email });
-    if (!user) return res.status(401).json({ message: 'Invalid email' });
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(401).json({ message: 'Invalid password' });
-
-    const token = jwt.sign({ id: user._id, isAdmin: user.isAdmin }, process.env.JWT_SECRET, {
-      expiresIn: '30d',
-    });
-
-    res.json({ _id: user._id, name: user.name, email: user.email, isAdmin: user.isAdmin, token });
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email || !password) return res.status(400).json({ message: 'Email and password are required.' });
+    const user = await User.findOne({ email }).select('+password');
+    if (!user || !(await user.matchPassword(password))) return res.status(401).json({ message: 'Invalid email or password.' });
+    if (user.isBlocked) return res.status(403).json({ message: 'Account is blocked. Contact platform support.' });
+    if (!process.env.JWT_SECRET) return res.status(503).json({ message: 'Authentication is not configured.' });
+    const token = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    return res.json({ id: user._id, name: user.name, email: user.email, role: user.role, token });
   } catch (error) {
-    console.error('Error logging in user:', error);
-    res.status(500).json({ message: 'Internal Server Error' });
+    console.error('User login failed:', error.message);
+    return res.status(500).json({ message: 'Could not sign in.' });
   }
 });
 
@@ -65,6 +64,7 @@ router.get('/profile', protect, async (req, res) => {
 /* -------------------- UPLOAD PROFILE PHOTO -------------------- */
 router.put('/upload-profile-photo', protect, upload.single('photo'), async (req, res) => {
   try {
+    if (!req.file) return res.status(400).json({ message: 'Choose a JPG or PNG image smaller than 5 MB.' });
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -85,8 +85,10 @@ router.post('/memory', protect, upload.single('image'), async (req, res) => {
   try {
     const { placeId, text } = req.body;
 
-    if (!placeId || !text)
-      return res.status(400).json({ message: 'Place ID and text are required' });
+    if (typeof placeId !== 'string' || !placeId.trim() || placeId.length > 100 ||
+        typeof text !== 'string' || !text.trim() || text.length > 5000) {
+      return res.status(400).json({ message: 'A place ID and memory text of 1 to 5000 characters are required.' });
+    }
 
     const memory = await Memory.create({
       user: req.user.id,
@@ -106,6 +108,10 @@ router.get('/memories/user/:personId', protect, async (req, res) => {
   try {
     const { personId } = req.params;
     const { placeId } = req.query; // optional query to filter by place
+    if (!mongoose.isValidObjectId(personId)) return res.status(400).json({ message: 'Invalid user ID.' });
+    if (placeId !== undefined && (typeof placeId !== 'string' || placeId.length > 100)) {
+      return res.status(400).json({ message: 'Invalid place ID.' });
+    }
 
     // Build query dynamically
     const query = { user: personId };

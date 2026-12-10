@@ -29,6 +29,10 @@ const hotelOrderSchema = new mongoose.Schema(
       default: 1,
     },
 
+    adults: { type: Number, default: 1 },
+    children: { type: Number, default: 0 },
+    roomCount: { type: Number, min: 1, default: 1 },
+
     roomId: {
       type: String,
     },
@@ -42,6 +46,22 @@ const hotelOrderSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+
+    roomUnitIds: [{ type: String }],
+    extraGuestCharges: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
+    commissionPercent: { type: Number, min: 0, max: 100, default: 15 },
+    commissionAmount: { type: Number, min: 0, default: 0 },
+    ownerAmount: { type: Number, min: 0, default: 0 },
+    totalAmountPaise: { type: Number, min: 0, default: 0 },
+    commissionAmountPaise: { type: Number, min: 0, default: 0 },
+    vendorAmountPaise: { type: Number, min: 0, default: 0 },
+    gatewayFeePaise: { type: Number, min: 0, default: 0 },
+    gatewayTaxPaise: { type: Number, min: 0, default: 0 },
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+    razorpayTransferId: { type: String, default: '', index: true },
+    transferStatus: { type: String, enum: ['pending', 'created', 'processed', 'failed', 'reversed', 'partially_reversed'], default: 'pending' },
+    settlementStatus: { type: String, enum: ['pending', 'settled', 'on_hold', 'failed'], default: 'pending' },
 
     totalPrice: {
       type: Number,
@@ -60,8 +80,8 @@ const hotelOrderSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ['card', 'upi', 'netbanking', 'pay_at_hotel'],
-      default: 'card',
+      enum: ['razorpay', 'pay_at_hotel'],
+      default: 'razorpay',
     },
 
     paymentStatus: {
@@ -69,17 +89,31 @@ const hotelOrderSchema = new mongoose.Schema(
       enum: ['pending', 'paid', 'failed', 'refunded'],
       default: 'pending',
     },
+    refundStatus: { type: String, enum: ['not_requested', 'pending', 'processed', 'failed'], default: 'not_requested' },
+    refundAmountPaise: { type: Number, min: 0, default: 0 },
+    razorpayRefundId: { type: String, default: '', index: true },
+    refundIds: { type: [String], default: [] },
+    refundedAt: { type: Date },
+    refundRequestId: { type: String, default: '' },
+    pendingRefundAmountPaise: { type: Number, min: 0, default: 0 },
 
     transactionId: {
       type: String,
       default: '',
     },
+    razorpayOrderId: { type: String, default: '', index: true },
+    paymentExpiresAt: { type: Date },
 
     status: {
       type: String,
-      enum: ['pending', 'approved', 'confirmed', 'completed', 'rejected', 'cancelled'],
+      enum: ['pending', 'approved', 'confirmed', 'rejected', 'cancelled', 'checked_in', 'checked_out', 'completed'],
       default: 'pending',
     },
+
+    checkedInAt: { type: Date },
+    checkedInBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    checkedOutAt: { type: Date },
+    checkedOutBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 
     cancellationRequested: {
       type: Boolean,

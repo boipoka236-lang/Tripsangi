@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 
 /* ================= TYPES ================= */
 
-export type UserRole = 'user' | 'hotel_manager' | 'admin' | 'superadmin';
+export type UserRole = 'user' | 'hotel_manager' | 'hotel_owner' | 'vehicle_owner' | 'admin' | 'superadmin';
 
 interface User {
   id: string;
@@ -16,8 +16,9 @@ interface User {
 interface SignupData {
   name: string;
   email: string;
+  phone: string;
   password: string;
-  role?: 'user' | 'hotel_manager';
+  role?: 'user';
   gender?: string;
   age?: string;
   dateOfBirth?: string;
@@ -127,7 +128,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await api.get('/api/auth/me');
       setUser(res.data.user);
-    } catch (err) {
+    } catch {
       localStorage.removeItem('token');
       setUser(null);
     } finally {

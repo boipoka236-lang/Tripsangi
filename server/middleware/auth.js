@@ -1,4 +1,6 @@
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import User from '../models/UserModel.js';
 
 /* ==============================
  🔎 Extract Token Helper
@@ -14,7 +16,7 @@ const extractToken = (req) => {
 /* ==============================
  🛡️ Main Auth Middleware
  ============================== */
-export const auth = (req, res, next) => {
+export const auth = async (req, res, next) => {
   const token = extractToken(req);
 
   if (!token) {
@@ -22,15 +24,30 @@ export const auth = (req, res, next) => {
   }
 
   try {
+    if (!process.env.JWT_SECRET) return res.status(503).json({ message: 'Authentication is not configured.' });
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const userId = decoded.userId || decoded.id;
+    if (typeof userId !== 'string' || !mongoose.isValidObjectId(userId)) {
+      return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
+    }
+    const account = await User.findById(userId).select('role permissions isBlocked');
+    if (!account) return res.status(401).json({ message: 'Unauthorized: Account no longer exists' });
+    if (account.isBlocked) return res.status(403).json({ message: 'Account is blocked. Contact platform support.' });
     req.user = {
       ...decoded,
-      id: decoded.userId || decoded.id,
+      userId: String(account._id),
+      id: String(account._id),
+      role: account.role,
+      permissions: account.permissions,
     }; // { userId, id, role }
-    req.userId = decoded.userId || decoded.id; // for backward compatibility
+    req.userId = String(account._id); // for backward compatibility
     next();
   } catch (error) {
-    return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
+    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError' || error.name === 'NotBeforeError') {
+      return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
+    }
+    console.error('Authentication lookup failed:', error.message);
+    return res.status(503).json({ message: 'Could not verify your account right now.' });
   }
 };
 
@@ -41,14 +58,7 @@ export const optionalAuth = (req, res, next) => {
   const token = extractToken(req);
 
   if (!token) return next();
-
-  try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET);
-  } catch (error) {
-    console.log('OptionalAuth: Token invalid or expired');
-  }
-
-  next();
+  return auth(req, res, next);
 };
 
 /* ==============================
@@ -74,8 +84,20 @@ export const verifyHotelManager = (req, res, next) => {
     return res.status(401).json({ message: 'Unauthorized' });
   }
 
-  if (!['hotel_manager', 'admin', 'superadmin'].includes(req.user.role)) {
+  if (!['hotel_manager', 'hotel_owner', 'admin', 'superadmin'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Hotel managers or admins only' });
+  }
+
+  next();
+};
+
+export const verifyHotelOwner = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ message: 'Unauthorized' });
+  }
+
+  if (!['hotel_owner', 'admin', 'superadmin'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Hotel owner access only' });
   }
 
   next();

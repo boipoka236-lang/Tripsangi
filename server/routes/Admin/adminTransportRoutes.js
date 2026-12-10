@@ -34,12 +34,17 @@ router.get('/', auth, verifyAdmin, async (req, res) => {
 /* -------------------- CREATE TRANSPORT -------------------- */
 router.post('/', auth, verifyAdmin, async (req, res) => {
   try {
-    const newTransport = new Transport(req.body);
+    const payload = { ...req.body };
+    if (!payload.location) delete payload.location;
+    if (Array.isArray(payload.images)) payload.images = payload.images.filter(Boolean);
+    if (Array.isArray(payload.stopage)) payload.stopage = payload.stopage.filter(Boolean);
+
+    const newTransport = new Transport(payload);
     const savedTransport = await newTransport.save();
 
     // Optionally, add transport reference to location
-    if (req.body.location) {
-      await Location.findByIdAndUpdate(req.body.location, {
+    if (payload.location) {
+      await Location.findByIdAndUpdate(payload.location, {
         $push: { transports: savedTransport._id },
       });
     }
@@ -47,21 +52,26 @@ router.post('/', auth, verifyAdmin, async (req, res) => {
     res.status(201).json(savedTransport);
   } catch (error) {
     console.error('❌ Error creating transport:', error.message);
-    res.status(500).json({ message: 'Error creating transport', error });
+    res.status(500).json({ message: 'Error creating transport', error: error.message });
   }
 });
 
 /* -------------------- UPDATE TRANSPORT -------------------- */
 router.put('/:id', auth, verifyAdmin, async (req, res) => {
   try {
-    const updatedTransport = await Transport.findByIdAndUpdate(req.params.id, req.body, {
+    const payload = { ...req.body };
+    if (!payload.location) delete payload.location;
+    if (Array.isArray(payload.images)) payload.images = payload.images.filter(Boolean);
+    if (Array.isArray(payload.stopage)) payload.stopage = payload.stopage.filter(Boolean);
+
+    const updatedTransport = await Transport.findByIdAndUpdate(req.params.id, payload, {
       new: true,
     });
 
     res.status(200).json(updatedTransport);
   } catch (error) {
     console.error('❌ Error updating transport:', error.message);
-    res.status(500).json({ message: 'Error updating transport', error });
+    res.status(500).json({ message: 'Error updating transport', error: error.message });
   }
 });
 

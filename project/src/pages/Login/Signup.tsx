@@ -5,8 +5,9 @@ import { useAuth } from '../../contexts/AuthContext';
 type SignupForm = {
   name: string;
   email: string;
+  phone: string;
   password: string;
-  role: 'user' | 'hotel_manager';
+  role: 'user';
   gender: string;
   age: string;
   dateOfBirth: string;
@@ -41,8 +42,8 @@ const Signup = () => {
   const [formData, setFormData] = useState<SignupForm>({
     name: '',
     email: '',
+    phone: '',
     password: '',
-    role: 'user',
     gender: '',
     age: '',
     dateOfBirth: '',
@@ -74,13 +75,11 @@ const Signup = () => {
 
     if (name.includes('.')) {
       const [parent, child] = name.split('.');
-      setFormData((prev) => ({
-        ...prev,
-        [parent]: {
-          ...(prev as any)[parent],
-          [child]: value,
-        },
-      }));
+      setFormData((prev) => parent === 'homeLocation'
+        ? { ...prev, homeLocation: { ...prev.homeLocation, [child]: value } }
+        : parent === 'emergencyContact'
+          ? { ...prev, emergencyContact: { ...prev.emergencyContact, [child]: value } }
+          : prev);
     } else {
       setFormData((prev) => ({ ...prev, [name]: value }));
     }
@@ -147,6 +146,17 @@ const Signup = () => {
               onChange={handleChange}
             />
             <input
+              name='phone'
+              type='tel'
+              placeholder='Phone number with country code (e.g. +919876543210)'
+              autoComplete='tel'
+              required
+              pattern='\+[1-9][0-9]{7,14}'
+              title='Enter your phone number with country code, for example +919876543210'
+              className='border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white p-2 rounded placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500'
+              onChange={handleChange}
+            />
+            <input
               name='password'
               type='password'
               placeholder='Password'
@@ -155,16 +165,6 @@ const Signup = () => {
               className='border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white p-2 rounded placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500'
               onChange={handleChange}
             />
-
-            <select
-              name='role'
-              value={formData.role}
-              className='border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white p-2 rounded focus:outline-none focus:ring-2 focus:ring-green-500'
-              onChange={handleChange}
-            >
-              <option value='user'>Traveler (User)</option>
-              <option value='hotel_manager'>Hotel Manager</option>
-            </select>
 
             <select
               name='gender'
@@ -324,6 +324,10 @@ const Signup = () => {
           >
             Login
           </Link>
+        </p>
+        <p className='text-center text-sm text-gray-700 dark:text-gray-300'>
+          Registering a hotel business?{' '}
+          <Link to='/register/hotel-owner' className='font-medium text-blue-600 hover:underline'>Create a hotel owner account</Link>
         </p>
       </form>
     </div>

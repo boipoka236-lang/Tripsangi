@@ -96,7 +96,7 @@ export default function Navbar() {
                   <span>Super Admin</span>
                 </Link>
               )}
-              {(user?.role === 'admin' || user?.role === 'superadmin') && (
+              {(user?.role === 'admin' || user?.role === 'hotel_owner' || user?.role === 'superadmin') && (
                 <Link
                   to='/admin'
                   className='flex items-center px-3 py-2 rounded-md bg-purple-50 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 font-medium'
@@ -239,7 +239,7 @@ export default function Navbar() {
                   <span>Super Admin</span>
                 </Link>
               )}
-              {(user?.role === 'admin' || user?.role === 'superadmin') && (
+              {(user?.role === 'admin' || user?.role === 'hotel_owner' || user?.role === 'superadmin') && (
                 <Link
                   to='/admin'
                   onClick={() => setOpen(false)}

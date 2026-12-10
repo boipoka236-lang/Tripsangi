@@ -14,6 +14,7 @@ import touristSpotRoutes from '../routes/User/touristSpots.js';
 import transportRoutes from '../routes/User/transport.js';
 import hotelOrderRoutes from '../routes/Order/HotelOrder.js';
 import hotelManagerRoutes from '../routes/hotelManagerRoutes.js';
+import hotelOwnerRoutes from '../routes/hotelOwnerRoutes.js';
 import userVehicleRoutes from '../routes/User/userVehicleRoutes.js';
 import superAdminRoutes from '../routes/superAdminRoutes.js';
 import aiRoutePlanningRoutes from '../routes/User/aiRoutePlanning.js';
@@ -22,6 +23,8 @@ import Hotel from '../models/hotel.js';
 import HotelOrder from '../models/Order/HotelOrder.js';
 import TouristSpot from '../models/TouristSpot.js';
 import UserVehicle from '../models/UserVehicle.js';
+import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
+import HotelManagerInvitation from '../models/HotelManagerInvitation.js';
 
 dotenv.config();
 
@@ -36,6 +39,12 @@ const createdVehicleIds = [];
 
 let userToken;
 let managerToken;
+let ownerToken;
+let ownerUserId;
+let secondOwnerToken;
+let secondOwnerUserId;
+let superAdminToken;
+let managerUserId;
 let adminToken;
 let kolkataHotelId;
 let darjeelingHotelId;
@@ -74,6 +83,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
     app.use('/api/transport', transportRoutes);
     app.use('/api/orders/hotels', hotelOrderRoutes);
     app.use('/api/hotel-manager', hotelManagerRoutes);
+    app.use('/api/hotel-owner', hotelOwnerRoutes);
     app.use('/api/user-vehicles', userVehicleRoutes);
     app.use('/api/superadmin', superAdminRoutes);
     app.use('/api/ai', aiRoutePlanningRoutes);
@@ -91,6 +101,8 @@ describe('Travel App Full-Stack API Test Suite', () => {
     if (createdOrderIds.length) {
       await HotelOrder.deleteMany({ _id: { $in: createdOrderIds } });
     }
+    await HotelManagerAssignment.deleteMany({ $or: [{ ownerId: { $in: createdUserIds } }, { managerId: { $in: createdUserIds } }] });
+    await HotelManagerInvitation.deleteMany({ ownerId: { $in: createdUserIds } });
     if (createdVehicleIds.length) {
       await UserVehicle.deleteMany({ _id: { $in: createdVehicleIds } });
     }
@@ -128,7 +140,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
     createdUserIds.push(res.data.user.id);
   });
 
-  it('2. Registers a hotel_manager account', async () => {
+  it('2. Public registration cannot create a hotel_manager account', async () => {
     const res = await api('/api/auth/register', {
       method: 'POST',
       body: {
@@ -141,10 +153,11 @@ describe('Travel App Full-Stack API Test Suite', () => {
       },
     });
     assert.equal(res.status, 201);
-    assert.equal(res.data.user.role, 'hotel_manager');
+    assert.equal(res.data.user.role, 'user');
     assert.ok(res.data.token);
     managerToken = res.data.token;
-    createdUserIds.push(res.data.user.id);
+    managerUserId = res.data.user.id;
+    createdUserIds.push(managerUserId);
   });
 
   it('3. Logs in an admin account and verifies /api/auth/me', async () => {
@@ -156,6 +169,36 @@ describe('Travel App Full-Stack API Test Suite', () => {
       homeLocation: { city: 'Delhi', country: 'India' },
     });
     createdUserIds.push(adminUser._id);
+
+    const ownerUser = await User.create({
+      name: 'Test Hotel Owner',
+      email: `owner_${suffix}@example.com`,
+      password: 'password123',
+      role: 'hotel_owner',
+      vendorBusinessName: 'Test Hospitality',
+      vendorApplicationStatus: 'pending',
+      homeLocation: { city: 'Kolkata', country: 'India' },
+    });
+    ownerUserId = ownerUser._id.toString();
+    createdUserIds.push(ownerUser._id);
+    const ownerLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: `owner_${suffix}@example.com`, password: 'password123' },
+    });
+    assert.equal(ownerLogin.status, 200);
+    ownerToken = ownerLogin.data.token;
+
+    const secondOwner = await User.create({
+      name: 'Second Test Owner', email: `owner2_${suffix}@example.com`, password: 'password123', role: 'hotel_owner',
+      vendorBusinessName: 'Second Test Hospitality', vendorApplicationStatus: 'pending', homeLocation: { city: 'Delhi', country: 'India' },
+    });
+    secondOwnerUserId = secondOwner._id.toString();
+    createdUserIds.push(secondOwner._id);
+    const secondOwnerLogin = await api('/api/auth/login', {
+      method: 'POST', body: { email: `owner2_${suffix}@example.com`, password: 'password123' },
+    });
+    assert.equal(secondOwnerLogin.status, 200);
+    secondOwnerToken = secondOwnerLogin.data.token;
 
     const loginRes = await api('/api/auth/login', {
       method: 'POST',
@@ -188,10 +231,14 @@ describe('Travel App Full-Stack API Test Suite', () => {
     assert.equal(adminOverview.data.success, true);
   });
 
-  it('5. Hotel Manager creates, lists, and updates hotels with coordinates', async () => {
+  it('5. Hotel owner creates properties and invites a manager with one active assignment', async () => {
+    const forbiddenCreate = await api('/api/hotel-manager/hotels', {
+      method: 'POST', token: managerToken, body: { name: 'Should not create', location: 'Kolkata' },
+    });
+    assert.equal(forbiddenCreate.status, 403);
     const h1 = await api('/api/hotel-manager/hotels', {
       method: 'POST',
-      token: managerToken,
+      token: ownerToken,
       body: {
         name: `Kolkata Grand ${suffix}`,
         location: 'Kolkata, West Bengal',
@@ -206,9 +253,9 @@ describe('Travel App Full-Stack API Test Suite', () => {
     kolkataHotelId = h1.data._id;
     createdHotelIds.push(kolkataHotelId);
 
-    const h2 = await api('/api/hotel-manager/hotels', {
+    const h2 = await api('/api/hotel-owner/hotels', {
       method: 'POST',
-      token: managerToken,
+      token: ownerToken,
       body: {
         name: `Darjeeling Mist ${suffix}`,
         location: 'Darjeeling, West Bengal',
@@ -223,14 +270,67 @@ describe('Travel App Full-Stack API Test Suite', () => {
     darjeelingHotelId = h2.data._id;
     createdHotelIds.push(darjeelingHotelId);
 
-    const listRes = await api('/api/hotel-manager/hotels', { token: managerToken });
+    const listRes = await api('/api/hotel-manager/hotels', { token: ownerToken });
     assert.equal(listRes.status, 200);
     assert.ok(listRes.data.some((h) => h._id === kolkataHotelId));
     assert.ok(listRes.data.some((h) => h._id === darjeelingHotelId));
 
+    const invite = await api(`/api/hotel-owner/hotels/${kolkataHotelId}/invitations`, {
+      method: 'POST', token: ownerToken,
+      body: { name: 'Test Hotel Manager', email: `manager_${suffix}@example.com`, phone: '+919876543210' },
+    });
+    assert.equal(invite.status, 201);
+    const tokenMatch = invite.data.invitationUrl.match(/[?&]token=([a-f\d]{64})/i);
+    assert.ok(tokenMatch, 'the invitation response should contain a one-time acceptance link');
+    const acceptance = await api('/api/hotel-owner/invitations/accept', {
+      method: 'POST', body: { token: tokenMatch[1], name: 'Test Hotel Manager', password: 'password123' },
+    });
+    assert.equal(acceptance.status, 200);
+    managerToken = acceptance.data.token;
+    assert.equal(acceptance.data.user.role, 'hotel_manager');
+
+    const secondInvite = await api(`/api/hotel-owner/hotels/${darjeelingHotelId}/invitations`, {
+      method: 'POST', token: ownerToken,
+      body: { name: 'Test Hotel Manager', email: `manager_${suffix}@example.com`, phone: '+919876543210' },
+    });
+    assert.equal(secondInvite.status, 409, 'an already-assigned manager cannot be invited to another active hotel');
+
+    const assignments = await api('/api/hotel-owner/assignments', { token: ownerToken });
+    assert.equal(assignments.status, 200);
+    assert.equal(assignments.data.filter((item) => item.assignmentStatus === 'active').length, 1);
+    await assert.rejects(
+      HotelManagerAssignment.create({ managerId: managerUserId, hotelId: darjeelingHotelId, ownerId: ownerUserId, assignedBy: ownerUserId }),
+      (error) => error.code === 11000,
+      'MongoDB must reject a second active hotel assignment for the same manager',
+    );
+
+    const otherOwnerHotel = await api('/api/hotel-owner/hotels', {
+      method: 'POST', token: secondOwnerToken, body: { name: `Owner Two Hotel ${suffix}`, location: 'Delhi' },
+    });
+    assert.equal(otherOwnerHotel.status, 201);
+    createdHotelIds.push(otherOwnerHotel.data._id);
+    const ownerScope = await api('/api/hotel-owner/dashboard', { token: ownerToken });
+    assert.equal(ownerScope.status, 200);
+    assert.ok(ownerScope.data.hotels.every((hotel) => [kolkataHotelId, darjeelingHotelId].includes(hotel._id)));
+    assert.ok(!ownerScope.data.hotels.some((hotel) => hotel._id === otherOwnerHotel.data._id));
+    const crossOwnerEdit = await api(`/api/hotel-owner/hotels/${otherOwnerHotel.data._id}`, {
+      method: 'PUT', token: ownerToken, body: { name: 'Unauthorized change' },
+    });
+    assert.equal(crossOwnerEdit.status, 404);
+    const managerCrossHotelEdit = await api(`/api/hotel-manager/hotels/${otherOwnerHotel.data._id}`, {
+      method: 'PUT', token: managerToken, body: { name: 'Unauthorized manager edit' },
+    });
+    assert.equal(managerCrossHotelEdit.status, 403);
+    const managerOwnerSettings = await api(`/api/hotel-manager/hotels/${kolkataHotelId}`, {
+      method: 'PUT', token: managerToken, body: { owner: otherOwnerUserId, price: 1 },
+    });
+    assert.equal(managerOwnerSettings.status, 403);
+    const managerFinance = await api('/api/marketplace-finance/vendor', { token: managerToken });
+    assert.equal(managerFinance.status, 403);
+
     const updateRes = await api(`/api/hotel-manager/hotels/${kolkataHotelId}`, {
       method: 'PUT',
-      token: managerToken,
+      token: ownerToken,
       body: { price: 3800 },
     });
     assert.equal(updateRes.status, 200);
@@ -260,46 +360,16 @@ describe('Travel App Full-Stack API Test Suite', () => {
     assert.ok(!radiusRes.data.hotels.some((h) => h._id === darjeelingHotelId));
   });
 
-  it('7. User books a hotel and Hotel Manager manages the booking status', async () => {
-    const checkIn = new Date(Date.now() + 86400000).toISOString();
-    const checkOut = new Date(Date.now() + 3 * 86400000).toISOString();
-
-    const orderRes = await api('/api/orders/hotels', {
-      method: 'POST',
-      token: userToken,
-      body: {
-        hotelId: kolkataHotelId,
-        checkInDate: checkIn,
-        checkOutDate: checkOut,
-        guests: 2,
-      },
+  it('7. Hotel staff are limited to operational booking actions and the manager sees only assigned hotels', async () => {
+    const managerHotels = await api('/api/hotel-manager/hotels', { token: managerToken });
+    assert.equal(managerHotels.status, 200);
+    assert.deepEqual(managerHotels.data.map((hotel) => hotel._id), [kolkataHotelId]);
+    const managerOrders = await api('/api/hotel-manager/orders', { token: managerToken });
+    assert.equal(managerOrders.status, 200);
+    const unsafeConfirmation = await api(`/api/hotel-manager/orders/${new mongoose.Types.ObjectId()}/status`, {
+      method: 'PATCH', token: managerToken, body: { status: 'confirmed' },
     });
-    assert.equal(orderRes.status, 201);
-    assert.equal(orderRes.data.totalPrice, 7600); // 2 nights * 3800
-    bookingOrderId = orderRes.data._id;
-    createdOrderIds.push(bookingOrderId);
-
-    const myOrdersRes = await api('/api/orders/hotels/my', { token: userToken });
-    assert.equal(myOrdersRes.status, 200);
-    assert.ok(myOrdersRes.data.some((o) => o._id === bookingOrderId));
-
-    const managerOrdersRes = await api('/api/hotel-manager/orders', { token: managerToken });
-    assert.equal(managerOrdersRes.status, 200);
-    assert.ok(managerOrdersRes.data.some((o) => o._id === bookingOrderId));
-
-    const confirmRes = await api(`/api/hotel-manager/orders/${bookingOrderId}/status`, {
-      method: 'PATCH',
-      token: managerToken,
-      body: { status: 'confirmed' },
-    });
-    assert.equal(confirmRes.status, 200);
-    assert.equal(confirmRes.data.status, 'confirmed');
-
-    const cancelReqRes = await api(`/api/orders/hotels/${bookingOrderId}/cancel`, {
-      method: 'POST',
-      token: userToken,
-    });
-    assert.equal(cancelReqRes.status, 200);
+    assert.equal(unsafeConfirmation.status, 400);
   });
 
   it('8. Public travel endpoints return 200 OK', async () => {
@@ -401,6 +471,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
     });
     assert.equal(saLogin.status, 200);
     const saToken = saLogin.data.token;
+    superAdminToken = saToken;
 
     const adminsRes = await api('/api/superadmin/admins', { token: saToken });
     assert.equal(adminsRes.status, 200);
@@ -413,6 +484,12 @@ describe('Travel App Full-Stack API Test Suite', () => {
     const statsRes = await api('/api/superadmin/orders/stats', { token: saToken });
     assert.equal(statsRes.status, 200);
     assert.ok('totalOrders' in statsRes.data);
+    const ownerRecords = await api('/api/superadmin/hotel-owners', { token: saToken });
+    assert.equal(ownerRecords.status, 200);
+    assert.ok(ownerRecords.data.some((owner) => owner._id === ownerUserId));
+    const assignmentRecords = await api('/api/superadmin/hotel-manager-assignments', { token: saToken });
+    assert.equal(assignmentRecords.status, 200);
+    assert.ok(assignmentRecords.data.some((assignment) => assignment.managerId?._id === managerUserId));
   });
 
   it('12. Admin orders endpoint returns combined hotel and transport orders', async () => {
@@ -441,7 +518,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
     assert.ok(aiRes.data.totalDistanceKm > 0);
   });
 
-  it('14. Hotel Manager adds room variety and User books with room & payment details', async () => {
+  it('14. Hotel Manager can add inventory; booking refuses a non-Razorpay method and a non-payout-ready vendor', async () => {
     const roomRes = await api(`/api/hotel-manager/hotels/${kolkataHotelId}/rooms`, {
       method: 'POST',
       token: managerToken,
@@ -450,19 +527,21 @@ describe('Travel App Full-Stack API Test Suite', () => {
         type: 'Suite',
         price: 5500,
         availableRooms: 3,
+        roomNumbers: ['301', '302', '303'],
         amenities: ['King Bed', 'Balcony'],
       },
     });
     assert.equal(roomRes.status, 201);
     const addedRoom = roomRes.data.rooms.find((r) => r.name === 'Royal Suite');
     assert.ok(addedRoom);
+    await Hotel.updateOne({ _id: kolkataHotelId }, { $set: { status: 'approved' } });
 
     const detailRes = await api(`/api/hotels/${kolkataHotelId}`);
     assert.equal(detailRes.status, 200);
     assert.ok(detailRes.data.rooms.some((r) => r.name === 'Royal Suite'));
 
-    const checkIn = new Date(Date.now() + 86400000).toISOString();
-    const checkOut = new Date(Date.now() + 3 * 86400000).toISOString();
+    const checkIn = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const checkOut = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
     const bookRes = await api('/api/orders/hotels', {
       method: 'POST',
       token: userToken,
@@ -472,14 +551,23 @@ describe('Travel App Full-Stack API Test Suite', () => {
         checkOutDate: checkOut,
         guests: 2,
         roomId: addedRoom._id,
-        paymentMethod: 'upi',
+        paymentMethod: 'razorpay',
       },
     });
-    assert.equal(bookRes.status, 201);
-    assert.equal(bookRes.data.roomName, 'Royal Suite');
-    assert.equal(bookRes.data.totalPrice, 11000); // 2 nights * 5500
-    assert.equal(bookRes.data.paymentStatus, 'paid');
-    assert.ok(bookRes.data.transactionId.startsWith('TXN-'));
-    createdOrderIds.push(bookRes.data._id);
+    assert.equal(bookRes.status, 409);
+    assert.match(bookRes.data.message, /payout-ready|marketplace vendor|Razorpay/i);
+    const offlinePayment = await api('/api/orders/hotels', {
+      method: 'POST', token: userToken,
+      body: { hotelId: kolkataHotelId, checkInDate: checkIn, checkOutDate: checkOut, guests: 2, roomId: addedRoom._id, paymentMethod: 'pay_at_hotel' },
+    });
+    assert.equal(offlinePayment.status, 400);
+
+    const rateRes = await api(`/api/hotels/${kolkataHotelId}/rate`, {
+      method: 'POST',
+      token: userToken,
+      body: { rating: 5 },
+    });
+    assert.equal(rateRes.status, 200);
+    assert.equal(rateRes.data.rating, 5);
   });
 });

@@ -95,7 +95,7 @@ export default function LocationDetailPage() {
 
   const [location, setLocation] = useState<LocationDetails | null>(null);
   const [loading, setLoading] = useState(true);
-  const [currentImageIndex] = useState(0);
+  const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
   // Live continuous user location state
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number }>({
@@ -125,14 +125,18 @@ export default function LocationDetailPage() {
           signal: controller.signal,
         });
 
+        const { data: locationHotels } = await axios.get<Hotel[]>(`${API_BASE}/api/locations/${id}/hotels`, {
+          signal: controller.signal,
+        });
+
         setLocation({
           ...data,
           touristSpots: data.touristSpots ?? [],
-          hotels: data.hotels ?? [],
+          hotels: Array.isArray(locationHotels) ? locationHotels : [],
           transports: data.transports ?? [],
         });
-      } catch (error: any) {
-        if (error.name === 'CanceledError') return;
+      } catch (error) {
+        if (axios.isCancel(error)) return;
         toast.error('Failed to load location details');
         navigate('/locations');
       } finally {
@@ -159,6 +163,17 @@ export default function LocationDetailPage() {
       setLoadingNearest(false);
     }
   }, []);
+
+  useEffect(() => {
+    setCurrentImageIndex(0);
+    if (!location || location.images.length < 2) return;
+
+    const imageTimer = window.setInterval(() => {
+      setCurrentImageIndex((current) => (current + 1) % location.images.length);
+    }, 5000);
+
+    return () => window.clearInterval(imageTimer);
+  }, [id, location]);
 
   // Continuous GPS watchPosition so user's location updates all the time
   useEffect(() => {
@@ -494,7 +509,7 @@ export default function LocationDetailPage() {
           <div className='space-y-6'>
             {/* Clean Stays & Book a Hotel Card -> links to dedicated HotelDetailsPage */}
             {(() => {
-              const staysList = location.hotels.length > 0 ? location.hotels : nearestHotels;
+              const staysList = location.hotels;
               return (
                 <div className='bg-white dark:bg-gray-900 p-6 rounded-[32px] shadow-sm border border-gray-100 dark:border-gray-800 space-y-5'>
                   <div className='flex items-center justify-between'>
@@ -502,7 +517,7 @@ export default function LocationDetailPage() {
                       <HotelIcon size={20} className='text-blue-500' /> Stays & Book a Hotel
                     </h2>
                     <button
-                      onClick={() => navigate(`/hotels/${id}`)}
+                      onClick={() => navigate(`/hotel/${id}`)}
                       className='text-blue-600 text-sm font-semibold hover:underline'
                     >
                       View All

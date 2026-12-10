@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
+      select: false,
     },
 
     /* ---------- PERSONAL DETAILS ---------- */
@@ -90,12 +91,34 @@ const userSchema = new mongoose.Schema(
     /* ---------- SYSTEM ---------- */
     role: {
       type: String,
-      enum: ['user', 'hotel_manager', 'admin', 'superadmin'],
+      enum: ['user', 'hotel_manager', 'hotel_owner', 'vehicle_owner', 'admin', 'superadmin'],
       default: 'user',
     },
 
     permissions: [{ type: String }],
     serviceChargePercent: { type: Number, default: 0 },
+    vendorBusinessName: { type: String, trim: true, default: '' },
+    phone: { type: String, trim: true, default: '' },
+    vendorLegalName: { type: String, trim: true, default: '' },
+    vendorContactPhone: { type: String, trim: true, default: '' },
+    vendorBusinessAddress: { type: String, trim: true, default: '' },
+    vendorGstin: { type: String, trim: true, uppercase: true, default: '' },
+    vendorApplicationStatus: {
+      type: String,
+      enum: ['draft', 'pending', 'verified', 'rejected'],
+      default: 'draft',
+    },
+    phoneVerifiedAt: { type: Date },
+    razorpayLinkedAccountId: { type: String, default: '', select: false },
+    razorpayRouteProductId: { type: String, default: '', select: false },
+    razorpayLinkedAccountStatus: {
+      type: String,
+      enum: ['not_started', 'submitted', 'needs_clarification', 'under_review', 'activated', 'rejected', 'suspended'],
+      default: 'not_started',
+    },
+    vendorKycStatus: { type: String, enum: ['not_started', 'pending', 'verified', 'rejected'], default: 'not_started' },
+    vendorBankVerificationStatus: { type: String, enum: ['not_started', 'pending', 'verified', 'rejected'], default: 'not_started' },
+    vendorSettlementStatus: { type: String, enum: ['pending', 'active', 'on_hold', 'failed'], default: 'pending' },
     isBlocked: { type: Boolean, default: false },
 
     savedTrips: [

@@ -1,6 +1,6 @@
 import express from 'express';
 import Transport from '../../models/transport.js';
-import { protect } from '../../middleware/auth.js'; // optional auth if needed
+import { protect } from '../../middleware/auth.js';
 
 const router = express.Router();
 
@@ -39,20 +39,8 @@ router.get('/:id', async (req, res) => {
 });
 
 /* -------------------- REQUEST CANCELLATION -------------------- */
-router.post('/:id/cancel', protect, async (req, res) => {
-  try {
-    const transport = await Transport.findById(req.params.id);
-    if (!transport) return res.status(404).json({ message: 'Transport not found' });
-
-    // Instead of deleting, mark as cancellation requested
-    transport.cancellationRequested = true;
-    await transport.save();
-
-    res.json({ message: 'Cancellation request sent. Waiting for approval.' });
-  } catch (error) {
-    console.error('❌ Failed to request cancellation:', error.message);
-    res.status(500).json({ message: 'Server error' });
-  }
+router.post('/:id/cancel', protect, async (_req, res) => {
+  return res.status(410).json({ message: 'Transport cannot be cancelled through this endpoint. Cancel your transport booking instead.' });
 });
 
 export default router;

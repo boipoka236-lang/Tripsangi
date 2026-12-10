@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import axios from 'axios';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -18,8 +19,12 @@ const Login: React.FC = () => {
         navigate('/superadmin');
       } else if (user.role === 'admin') {
         navigate('/admin');
+      } else if (user.role === 'hotel_owner') {
+        navigate('/hotel-owner/dashboard');
       } else if (user.role === 'hotel_manager') {
-        navigate('/hotel-manager');
+        navigate('/hotel-manager/dashboard');
+      } else if (user.role === 'vehicle_owner') {
+        navigate('/vehicle-owner/dashboard');
       } else {
         navigate('/');
       }
@@ -35,9 +40,9 @@ const Login: React.FC = () => {
       // The context's login handles the token storage and Axios headers
       await login(email, password);
       // Navigation is handled by the useEffect above once the 'user' state updates
-    } catch (err: any) {
+    } catch (err) {
       // We catch the error here primarily to stop the local loading state
-      setLocalError(err.response?.data?.message || 'Invalid credentials. Please try again.');
+      setLocalError(axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message || 'Invalid credentials. Please try again.' : 'Invalid credentials. Please try again.');
     } finally {
       setIsSubmitting(false);
     }

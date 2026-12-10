@@ -15,31 +15,57 @@ import transportRoutes from './routes/User/transport.js';
 import usermwmoryRoutes from './routes/User/usermemory.js';
 import aiRoutePlanningRoutes from './routes/User/aiRoutePlanning.js';
 import superAdmin from './routes/superAdminRoutes.js';
+import superAdminHotelMarketplaceRoutes from './routes/superAdminHotelMarketplaceRoutes.js';
 import hotelOrderRoutes from './routes/Order/HotelOrder.js';
 import transportOrderRoutes from './routes/Order/TransportOrder.js';
 import agencyOrderRoutes from './routes/Order/AgencyOrder.js';
 import allOrdersRoutes from './routes/Order/allOrdersRoutes.js.js';
 import hotelManagerRoutes from './routes/hotelManagerRoutes.js';
+import hotelOwnerRoutes from './routes/hotelOwnerRoutes.js';
 import userVehicleRoutes from './routes/User/userVehicleRoutes.js';
+import razorpayWebhookRoutes from './routes/webhooks/razorpay.js';
+import marketplaceFinanceRoutes from './routes/marketplaceFinance.js';
 import connectDB from './utils/connection.js';
 
-dotenv.config();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
-const PORT = process.env.PORT || 5001;
+// Match the Vite development proxy target so the API works with the default
+// configuration when server/.env does not define PORT.
+const PORT = process.env.PORT || 5000;
+app.disable('x-powered-by');
 
 // =====================
 // 🌐 Middleware
 // =====================
-app.use(express.json());
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); },
+}));
 app.use(cookieParser());
-app.use(
-  cors({
-    origin: 
-     true,
-    credentials: true,
-  }),
-);
+const configuredOrigins = [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS || '').split(',')]
+  .map((origin) => origin?.trim())
+  .filter(Boolean);
+if (process.env.NODE_ENV !== 'production') {
+  configuredOrigins.push('http://localhost:5173', 'http://127.0.0.1:5173');
+}
+const allowedOrigins = new Set(configuredOrigins);
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed by CORS.'));
+  },
+  credentials: true,
+}));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
+  next();
+});
 
 // =====================
 // 🗄️ Database
@@ -57,7 +83,9 @@ app.use('/api/hotels', hotelRoutes);
 app.use('/api/transport', transportRoutes);
 app.use('/api/usermemory', usermwmoryRoutes);
 app.use('/api/superadmin', superAdmin);
+app.use('/api/superadmin', superAdminHotelMarketplaceRoutes);
 app.use('/api/hotel-manager', hotelManagerRoutes);
+app.use('/api/hotel-owner', hotelOwnerRoutes);
 app.use('/api/user-vehicles', userVehicleRoutes);
 // 🤖 AI Route Planning
 app.use('/api/ai', aiRoutePlanningRoutes);
@@ -66,6 +94,8 @@ app.use('/api/orders/hotels', hotelOrderRoutes);
 app.use('/api/orders/transports', transportOrderRoutes);
 app.use('/api/orders/agencies', agencyOrderRoutes);
 app.use('/api/orders', allOrdersRoutes);
+app.use('/api/webhooks', razorpayWebhookRoutes);
+app.use('/api/marketplace-finance', marketplaceFinanceRoutes);
 
 // =====================
 // 🏥 Health Check
@@ -77,8 +107,6 @@ app.get('/api/health', (req, res) => {
 // =====================
 // 🌐 Unified Production Frontend Serving
 // =====================
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 const uploadsPath = path.resolve(__dirname, '../project/uploads');
 if (fs.existsSync(uploadsPath)) {
   app.use('/uploads', express.static(uploadsPath));
@@ -97,8 +125,10 @@ if (fs.existsSync(distPath)) {
 // ❌ Error Handler
 // =====================
 app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({ message: 'Something went wrong!' });
+  console.error('Unhandled request error:', err.message);
+  if (res.headersSent) return next(err);
+  if (err.message === 'Origin is not allowed by CORS.') return res.status(403).json({ message: 'Request origin is not allowed.' });
+  res.status(err.status || 500).json({ message: err.status && err.status < 500 ? err.message : 'Something went wrong!' });
 });
 
 // =====================

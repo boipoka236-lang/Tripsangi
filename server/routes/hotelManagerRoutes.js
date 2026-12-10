@@ -2,8 +2,29 @@ import express from 'express';
 import { auth, verifyHotelManager } from '../middleware/auth.js';
 import Hotel from '../models/hotel.js';
 import HotelOrder from '../models/Order/HotelOrder.js';
+import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
+import { uploadHotelImages } from '../middleware/hotelUploadMiddleware.js';
+import { isSellablePhysicalRoom, recordRoomCheckout, setRoomHousekeeping } from '../services/hotelRoomOperations.js';
+import { hasHotelManagerAccess, hotelOwnerQuery, isHotelOwner } from '../services/hotelAccess.js';
 
 const router = express.Router();
+
+const hotelLocalParts = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: process.env.HOTEL_TIME_ZONE || 'Asia/Kolkata',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).reduce((out, part) => ({ ...out, [part.type]: part.value }), {});
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+};
+
+const canManageHotel = async (hotel, user) => {
+  const userId = user.id || user.userId;
+  if (user.role === 'superadmin') return true;
+  if (user.role === 'hotel_owner') return isHotelOwner(hotel, userId);
+  if (user.role === 'admin') return hotel.admin?.toString() === userId;
+  if (user.role !== 'hotel_manager') return false;
+  return hasHotelManagerAccess(hotel, userId);
+};
 
 // All routes require authentication + hotel_manager (or admin/superadmin)
 router.use(auth, verifyHotelManager);
@@ -11,9 +32,17 @@ router.use(auth, verifyHotelManager);
 /* ==================== GET MY HOTELS ==================== */
 router.get('/hotels', async (req, res) => {
   try {
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    const filter = isAdmin ? {} : { manager: req.user.userId };
-    const hotels = await Hotel.find(filter).sort({ createdAt: -1 });
+    let hotels;
+    if (req.user.role === 'superadmin') {
+      hotels = await Hotel.find().sort({ createdAt: -1 });
+    } else if (req.user.role === 'hotel_owner') {
+      hotels = await Hotel.find(hotelOwnerQuery(req.user.id)).populate('owners', 'name email').populate('owner', 'name email').sort({ createdAt: -1 });
+    } else if (req.user.role === 'hotel_manager') {
+      const activeAssignments = await HotelManagerAssignment.find({ managerId: req.user.id, assignmentStatus: 'active' }).select('hotelId');
+      hotels = await Hotel.find({ _id: { $in: activeAssignments.map((assignment) => assignment.hotelId) } }).populate('owners', 'name email').populate('owner', 'name email').sort({ createdAt: -1 });
+    } else {
+      hotels = await Hotel.find({ admin: req.user.id }).sort({ createdAt: -1 });
+    }
     res.json(hotels);
   } catch (error) {
     console.error('❌ Manager fetch hotels error:', error.message);
@@ -24,6 +53,9 @@ router.get('/hotels', async (req, res) => {
 /* ==================== CREATE HOTEL ==================== */
 router.post('/hotels', async (req, res) => {
   try {
+    if (req.user.role !== 'hotel_owner') {
+      return res.status(403).json({ message: 'Only hotel owners can create hotels.' });
+    }
     const {
       name,
       location,
@@ -52,15 +84,17 @@ router.post('/hotels', async (req, res) => {
       location,
       description: description || `${name} in ${location}`,
       price: Number(price) || 0,
-      rating: Number(rating) || 4.0,
-      availableRooms: Number(availableRooms) || 10,
+      rating: Number(rating) || 0,
+      availableRooms: Math.max(0, Number(availableRooms) || 0),
       images: imageList,
       coordinates:
         coordinates && coordinates.lat !== '' && coordinates.lng !== ''
           ? { lat: Number(coordinates.lat), lng: Number(coordinates.lng) }
           : undefined,
       bestTime,
-      manager: req.user.userId,
+      owner: req.user.id,
+      owners: [req.user.id],
+      status: 'pending',
     });
 
     res.status(201).json(hotel);
@@ -76,12 +110,19 @@ router.put('/hotels/:id', async (req, res) => {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    if (!isAdmin && hotel.manager?.toString() !== req.user.userId) {
+    if (!await canManageHotel(hotel, req.user)) {
       return res.status(403).json({ message: 'Not authorized to update this hotel' });
     }
 
+    if (req.user.role !== 'hotel_owner' && req.user.role !== 'superadmin') {
+      return res.status(403).json({ message: 'Hotel managers cannot edit hotel ownership or profile settings.' });
+    }
+
     const updates = { ...req.body };
+    delete updates.status;
+    delete updates.admin;
+    delete updates.manager;
+    delete updates.owner;
     if (updates.image && !updates.images) {
       updates.images = [updates.image];
     }
@@ -92,7 +133,7 @@ router.put('/hotels/:id', async (req, res) => {
       };
     }
 
-    const updated = await Hotel.findByIdAndUpdate(req.params.id, updates, { new: true });
+    const updated = await Hotel.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json(updated);
   } catch (error) {
     console.error('❌ Manager update hotel error:', error.message);
@@ -106,9 +147,12 @@ router.delete('/hotels/:id', async (req, res) => {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    if (!isAdmin && hotel.manager?.toString() !== req.user.userId) {
+    if (!await canManageHotel(hotel, req.user)) {
       return res.status(403).json({ message: 'Not authorized to delete this hotel' });
+    }
+
+    if (req.user.role !== 'hotel_owner' && req.user.role !== 'superadmin') {
+      return res.status(403).json({ message: 'Hotel managers cannot delete hotels.' });
     }
 
     await hotel.deleteOne();
@@ -119,27 +163,76 @@ router.delete('/hotels/:id', async (req, res) => {
   }
 });
 
+router.post('/hotels/:id/images', uploadHotelImages, async (req, res) => {
+  try {
+    const hotel = await Hotel.findById(req.params.id);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+    if (!await canManageHotel(hotel, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to upload images for this hotel' });
+    }
+    const images = Array.isArray(req.files) ? req.files.map((file) => file.path).filter(Boolean) : [];
+    if (images.length === 0) return res.status(400).json({ message: 'Choose at least one hotel image' });
+    hotel.images = [...(hotel.images ?? []), ...images];
+    if (!hotel.coverImage) hotel.coverImage = images[0];
+    await hotel.save();
+    res.status(201).json({ images: hotel.images, coverImage: hotel.coverImage });
+  } catch (error) {
+    console.error('Hotel image upload failed:', error.message);
+    res.status(500).json({ message: 'Could not save hotel images' });
+  }
+});
+
 /* ==================== ADD ROOM VARIETY ==================== */
 router.post('/hotels/:id/rooms', async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    if (!isAdmin && hotel.manager?.toString() !== req.user.userId) {
+    if (!await canManageHotel(hotel, req.user)) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
-    const { name, type, price, availableRooms, amenities } = req.body;
-    if (!name || price === undefined) {
+    const { name, type, price, amenities, maxAdults, maxChildren, bedType, bedCount, sizeSqFt, isAc, extraPersonCharge, facilities, description } = req.body;
+    if (typeof name !== 'string' || !name.trim() || !Number.isFinite(Number(price)) || Number(price) < 0) {
       return res.status(400).json({ message: 'Room name and price are required' });
+    }
+
+    const roomNumbers = Array.isArray(req.body.roomNumbers)
+      ? [...new Set(req.body.roomNumbers.map((value) => String(value).trim()).filter(Boolean))]
+      : typeof req.body.roomNumbers === 'string'
+        ? [...new Set(req.body.roomNumbers.split(/[,\n]/).map((value) => value.trim()).filter(Boolean))]
+        : [];
+    if (roomNumbers.length === 0) return res.status(400).json({ message: 'Add at least one unique room number' });
+    const existingRoomNumbers = new Set(hotel.rooms.flatMap((room) => room.roomNumbers ?? []).map((value) => value.trim().toLowerCase()));
+    const duplicateRoomNumber = roomNumbers.find((roomNumber) => existingRoomNumbers.has(roomNumber.toLowerCase()));
+    if (duplicateRoomNumber) return res.status(409).json({ message: `Room number ${duplicateRoomNumber} already exists at this hotel.` });
+    const maxCapacityPerRoom = Number(req.body.maxCapacity);
+    if (req.body.maxCapacity !== undefined && (!Number.isInteger(maxCapacityPerRoom) || maxCapacityPerRoom < 1 || maxCapacityPerRoom > 30)) {
+      return res.status(400).json({ message: 'Each physical room capacity must be between 1 and 30 guests.' });
     }
 
     hotel.rooms.push({
       name,
       type: type || 'Standard',
       price: Number(price),
-      availableRooms: Number(availableRooms) || 1,
+      roomNumbers,
+      physicalRooms: roomNumbers.map((roomNumber) => ({
+        roomNumber,
+        floor: typeof req.body.floor === 'string' ? req.body.floor.trim().slice(0, 40) : '',
+        maxCapacity: maxCapacityPerRoom || Number(maxAdults) + Number(maxChildren) || 2,
+        status: 'available',
+      })),
+      totalRooms: roomNumbers.length,
+      availableRooms: roomNumbers.length,
+      description: typeof description === 'string' ? description : '',
+      maxAdults: Math.max(1, Number(maxAdults) || 2),
+      maxChildren: Math.max(0, Number(maxChildren) || 0),
+      bedType: typeof bedType === 'string' ? bedType : '',
+      bedCount: Math.max(1, Number(bedCount) || 1),
+      sizeSqFt: Number.isFinite(Number(sizeSqFt)) ? Number(sizeSqFt) : undefined,
+      isAc: isAc !== false,
+      extraPersonCharge: Math.max(0, Number(extraPersonCharge) || 0),
+      facilities: Array.isArray(facilities) ? facilities : [],
       amenities: Array.isArray(amenities)
         ? amenities
         : typeof amenities === 'string'
@@ -154,14 +247,75 @@ router.post('/hotels/:id/rooms', async (req, res) => {
   }
 });
 
+router.patch('/hotels/:id/rooms/:roomId/physical-rooms/:physicalRoomId', async (req, res) => {
+  try {
+    const { status, housekeepingStatus, maintenanceDetails, notes = '' } = req.body;
+    if (!['available', 'occupied', 'reserved', 'maintenance', 'blocked'].includes(status)) {
+      if (status !== undefined) return res.status(400).json({ message: 'Invalid physical room status' });
+    }
+    if (housekeepingStatus !== undefined && !['clean', 'dirty', 'cleaning_in_progress', 'inspected'].includes(housekeepingStatus)) {
+      return res.status(400).json({ message: 'Invalid housekeeping status' });
+    }
+    if (status === undefined && housekeepingStatus === undefined && maintenanceDetails === undefined && notes === '') {
+      return res.status(400).json({ message: 'Provide a room operation update' });
+    }
+    if (status !== undefined && ['occupied', 'reserved'].includes(status)) {
+      return res.status(409).json({ message: 'Room occupancy is controlled by booking check-in and check-out.' });
+    }
+    const hotel = await Hotel.findById(req.params.id);
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+    if (!await canManageHotel(hotel, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to manage this hotel' });
+    }
+    const category = hotel.rooms.id(req.params.roomId);
+    const physicalRoom = category?.physicalRooms.id(req.params.physicalRoomId);
+    if (!physicalRoom) return res.status(404).json({ message: 'Physical room not found' });
+    if (status !== undefined && ['occupied', 'reserved'].includes(physicalRoom.status)) {
+      return res.status(409).json({ message: 'Occupied or reserved rooms can only be released through booking check-out.' });
+    }
+    if (status !== undefined) physicalRoom.status = status;
+    if (housekeepingStatus !== undefined) physicalRoom.housekeepingStatus = housekeepingStatus;
+    if (maintenanceDetails !== undefined) {
+      physicalRoom.maintenanceDetails = typeof maintenanceDetails === 'string' ? maintenanceDetails.slice(0, 500) : '';
+      if (maintenanceDetails) physicalRoom.status = 'maintenance';
+      else if (physicalRoom.status === 'maintenance') {
+        physicalRoom.status = 'blocked';
+        physicalRoom.housekeepingStatus = 'dirty';
+        physicalRoom.awaitingHousekeeping = true;
+      }
+    }
+    if (status === 'available' && !['clean', 'inspected'].includes(physicalRoom.housekeepingStatus)) {
+      return res.status(409).json({ message: 'A room must be clean or inspected before it can become available.' });
+    }
+    if (status === 'maintenance' || status === 'blocked' || (maintenanceDetails && maintenanceDetails.trim())) {
+      physicalRoom.awaitingHousekeeping = false;
+    }
+    if (typeof notes === 'string' && notes) physicalRoom.notes = notes.slice(0, 500);
+    if (housekeepingStatus !== undefined) setRoomHousekeeping(physicalRoom, housekeepingStatus, req.user.id);
+    else {
+      const action = maintenanceDetails !== undefined ? 'maintenance' : 'status_change';
+      physicalRoom.operations.push({ action, performedBy: req.user.id, details: String(maintenanceDetails ?? notes ?? status ?? '').slice(0, 500) });
+    }
+    if (maintenanceDetails === '' && physicalRoom.status === 'maintenance') {
+      physicalRoom.status = 'blocked';
+      physicalRoom.housekeepingStatus = 'dirty';
+      physicalRoom.awaitingHousekeeping = true;
+    }
+    await hotel.save();
+    res.json(physicalRoom);
+  } catch (error) {
+    console.error('Physical room update failed:', error.message);
+    res.status(500).json({ message: 'Could not update physical room' });
+  }
+});
+
 /* ==================== DELETE ROOM VARIETY ==================== */
 router.delete('/hotels/:id/rooms/:roomId', async (req, res) => {
   try {
     const hotel = await Hotel.findById(req.params.id);
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    if (!isAdmin && hotel.manager?.toString() !== req.user.userId) {
+    if (!await canManageHotel(hotel, req.user)) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
@@ -179,16 +333,15 @@ router.delete('/hotels/:id/rooms/:roomId', async (req, res) => {
 /* ==================== GET ORDERS FOR MANAGER'S HOTELS ==================== */
 router.get('/orders', async (req, res) => {
   try {
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    let hotelFilter = {};
-    if (!isAdmin) {
-      const myHotels = await Hotel.find({ manager: req.user.userId }).select('_id');
-      const hotelIds = myHotels.map((h) => h._id);
-      hotelFilter = { hotel: { $in: hotelIds } };
-    }
+    let hotelIds;
+    if (req.user.role === 'superadmin') hotelIds = null;
+    else if (req.user.role === 'hotel_owner') hotelIds = (await Hotel.find(hotelOwnerQuery(req.user.id)).select('_id')).map((hotel) => hotel._id);
+    else if (req.user.role === 'hotel_manager') hotelIds = (await HotelManagerAssignment.find({ managerId: req.user.id, assignmentStatus: 'active' }).distinct('hotelId'));
+    else hotelIds = (await Hotel.find({ admin: req.user.id }).select('_id')).map((hotel) => hotel._id);
+    const hotelFilter = hotelIds ? { hotel: { $in: hotelIds } } : {};
 
     const orders = await HotelOrder.find(hotelFilter)
-      .populate('hotel', 'name location price')
+      .populate('hotel', 'name location price checkInTime checkOutTime allowEarlyCheckIn allowLateCheckOut')
       .populate('user', 'name email')
       .sort({ createdAt: -1 });
 
@@ -203,20 +356,69 @@ router.get('/orders', async (req, res) => {
 router.patch('/orders/:orderId/status', async (req, res) => {
   try {
     const { status } = req.body;
-    const allowedStatuses = ['pending', 'approved', 'confirmed', 'completed', 'rejected', 'cancelled'];
-    if (!allowedStatuses.includes(status)) {
-      return res.status(400).json({ message: 'Invalid status' });
+    if (!['checked_in', 'checked_out'].includes(status)) {
+      return res.status(400).json({ message: 'Staff can only record guest check-in or check-out here.' });
     }
 
     const order = await HotelOrder.findById(req.params.orderId).populate('hotel');
     if (!order) return res.status(404).json({ message: 'Order not found' });
 
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
-    if (!isAdmin && order.hotel?.manager?.toString() !== req.user.userId) {
+    if (!order.hotel || !await canManageHotel(order.hotel, req.user)) {
       return res.status(403).json({ message: 'Not authorized to update this order' });
     }
 
+    if (status === 'checked_in' && (order.status !== 'confirmed' || order.paymentStatus !== 'paid')) {
+      return res.status(409).json({ message: 'Only confirmed, paid bookings can check in.' });
+    }
+    if (status === 'checked_out' && order.status !== 'checked_in') {
+      return res.status(409).json({ message: 'Only checked-in guests can check out.' });
+    }
+    const localNow = hotelLocalParts();
+    const currentDate = localNow.date;
+    const checkInDate = new Date(order.checkInDate).toISOString().slice(0, 10);
+    const checkOutDate = new Date(order.checkOutDate).toISOString().slice(0, 10);
+    const isBeforeStandardCheckIn = currentDate < checkInDate || (currentDate === checkInDate && order.hotel.checkInTime && localNow.time < order.hotel.checkInTime);
+    if (status === 'checked_in' && isBeforeStandardCheckIn && !order.hotel.allowEarlyCheckIn) {
+      return res.status(409).json({ message: 'Early check-in has not been authorized for this hotel.' });
+    }
+    const isAfterStandardCheckOut = currentDate > checkOutDate || (currentDate === checkOutDate && order.hotel.checkOutTime && localNow.time > order.hotel.checkOutTime);
+    if (status === 'checked_out' && isAfterStandardCheckOut && !order.hotel.allowLateCheckOut) {
+      return res.status(409).json({ message: 'Late checkout has not been authorized for this hotel.' });
+    }
+    const hotel = await Hotel.findById(order.hotel._id);
+    const room = hotel?.rooms.id(order.roomId);
+    if (!room) return res.status(409).json({ message: 'The booking has no assigned room category.' });
+    let units = (order.roomUnitIds ?? []).map((id) => room.physicalRooms.id(id)).filter(Boolean);
+    if (status === 'checked_in' && !units.length) {
+      const otherReservedUnits = new Set((room.reservations ?? [])
+        .filter((reservation) => reservation.bookingId.toString() !== order._id.toString() &&
+          (reservation.status === 'confirmed' || (reservation.status === 'pending' && (!reservation.expiresAt || reservation.expiresAt > new Date()))) &&
+          reservation.checkInDate < order.checkOutDate && reservation.checkOutDate > order.checkInDate)
+        .flatMap((reservation) => reservation.unitIds ?? []));
+      units = room.physicalRooms.filter((unit) => isSellablePhysicalRoom(unit) && !otherReservedUnits.has(String(unit._id))).slice(0, order.roomCount);
+      if (units.length !== order.roomCount) return res.status(409).json({ message: 'Not enough physical rooms are available for check-in.' });
+      order.roomUnitIds = units.map((unit) => String(unit._id));
+    }
+    if (status === 'checked_in' && (units.length !== order.roomCount || units.some((unit) => unit.status !== 'available' || !['clean', 'inspected'].includes(unit.housekeepingStatus)))) {
+      return res.status(409).json({ message: 'The room units reserved for this booking are no longer ready for check-in.' });
+    }
+    if (status === 'checked_out' && units.length !== order.roomCount) {
+      return res.status(409).json({ message: 'Assigned physical room inventory is incomplete.' });
+    }
+    if (status === 'checked_out' && units.some((unit) => unit.status !== 'occupied')) {
+      return res.status(409).json({ message: 'Assigned rooms are not occupied by this booking.' });
+    }
+    const now = new Date();
+    for (const unit of units) {
+      if (status === 'checked_in') {
+        unit.status = 'occupied';
+        unit.operations.push({ action: status, booking: order._id, performedBy: req.user.id, occurredAt: now });
+      } else recordRoomCheckout(unit, order._id, req.user.id, now);
+    }
     order.status = status;
+    if (status === 'checked_in') { order.checkedInAt = now; order.checkedInBy = req.user.id; }
+    else { order.checkedOutAt = now; order.checkedOutBy = req.user.id; }
+    await hotel.save();
     await order.save();
     res.json(order);
   } catch (error) {

@@ -13,6 +13,8 @@
     "start:prod": "npm run build && npm start",
     "dev": "npx concurrently -n API,WEB -c blue,green \"npx nodemon server/index.js\" \"cd project && npx vite\"",
     "test": "node --test server/tests/api.test.js",
+    "test:unit": "node --test server/tests/hotelOwnerSecurity.test.js",
+    "migrate:hotel-teams": "node server/scripts/migrateHotelTeams.js",
     "typecheck": "cd project && npx tsc --noEmit",
     "lint": "cd project && npx eslint ."
   },

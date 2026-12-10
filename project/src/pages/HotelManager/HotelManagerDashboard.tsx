@@ -12,9 +12,19 @@ import {
   MapPin,
   Navigation,
   X,
+  Home,
+  BedDouble,
+  CalendarCheck,
+  CalendarDays,
+  CircleUserRound,
+  BarChart3,
+  Clock3,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import NearestHotelsSection from '../../components/NearestHotelsSection';
+import PartnerDashboardNav from '../../components/PartnerDashboardNav';
 
 import { API_BASE } from '../../config/api';
 
@@ -25,6 +35,7 @@ interface RoomVariety {
   price: number;
   availableRooms: number;
   amenities?: string[];
+  physicalRooms?: { _id: string; roomNumber: string; floor?: string; maxCapacity?: number; status: string; housekeepingStatus?: string; notes?: string }[];
 }
 
 interface ManagedHotel {
@@ -38,11 +49,25 @@ interface ManagedHotel {
   images: string[];
   coordinates?: { lat: number; lng: number };
   rooms?: RoomVariety[];
+  status?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  pinCode?: string;
+  contactNumber?: string;
+  contactEmail?: string;
+  amenities?: string[];
+  checkInTime?: string;
+  checkOutTime?: string;
+  cancellationPolicy?: string;
+  owner?: string | { _id: string; name?: string; email?: string };
+  owners?: Array<string | { _id: string; name?: string; email?: string }>;
 }
 
 interface HotelBooking {
   _id: string;
-  hotel?: { _id: string; name: string; location: string; price: number };
+  hotel?: { _id: string; name: string; location: string; price: number; allowEarlyCheckIn?: boolean; allowLateCheckOut?: boolean };
   user?: { _id: string; name: string; email: string };
   checkInDate: string;
   checkOutDate: string;
@@ -51,13 +76,13 @@ interface HotelBooking {
   paymentMethod?: string;
   paymentStatus?: string;
   totalPrice: number;
-  status: 'pending' | 'approved' | 'confirmed' | 'completed' | 'rejected' | 'cancelled';
+  status: 'pending' | 'approved' | 'confirmed' | 'completed' | 'rejected' | 'cancelled' | 'checked_in' | 'checked_out';
   cancellationRequested?: boolean;
 }
 
 export default function HotelManagerDashboard() {
   const { user, loading: authLoading } = useAuth();
-  const [activeTab, setActiveTab] = useState<'hotels' | 'orders' | 'nearest'>('hotels');
+  const [activeTab, setActiveTab] = useState<'overview' | 'rooms' | 'availability' | 'checkins' | 'checkouts' | 'orders' | 'housekeeping' | 'maintenance' | 'reports' | 'profile' | 'nearest'>('overview');
   const [hotels, setHotels] = useState<ManagedHotel[]>([]);
   const [orders, setOrders] = useState<HotelBooking[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,23 +90,33 @@ export default function HotelManagerDashboard() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [roomModalHotelId, setRoomModalHotelId] = useState<string | null>(null);
+  const [hotelImageFile, setHotelImageFile] = useState<File | null>(null);
   const [roomForm, setRoomForm] = useState({
     name: '',
     type: 'Deluxe',
     price: '',
-    availableRooms: '5',
+    roomNumbers: '',
     amenities: 'Free Wi-Fi, Breakfast',
+    maxAdults: '2',
+    maxChildren: '0',
+    floor: '',
+    maxCapacity: '2',
+    bedType: 'Queen',
+    bedCount: '1',
+    extraPersonCharge: '0',
   });
   const [form, setForm] = useState({
     name: '',
     location: '',
     description: '',
     price: '',
-    rating: '4.2',
-    availableRooms: '10',
+    rating: '',
+    availableRooms: '',
     image: '',
     lat: '',
     lng: '',
+    address: '', city: '', state: '', country: 'India', pinCode: '',
+    contactNumber: '', contactEmail: '', amenities: '', checkInTime: '', checkOutTime: '', cancellationPolicy: '',
   });
 
   const getAuthHeader = () => ({
@@ -107,7 +142,7 @@ export default function HotelManagerDashboard() {
   }, []);
 
   useEffect(() => {
-    if (user && ['hotel_manager', 'admin', 'superadmin'].includes(user.role)) {
+    if (user && ['hotel_manager', 'hotel_owner', 'admin', 'superadmin'].includes(user.role)) {
       fetchManagerData();
     }
   }, [user, fetchManagerData]);
@@ -120,7 +155,11 @@ export default function HotelManagerDashboard() {
     );
   }
 
-  if (!user || !['hotel_manager', 'admin', 'superadmin'].includes(user.role)) {
+  if (user?.role === 'hotel_owner') {
+    return <Navigate to='/hotel-owner/dashboard' replace />;
+  }
+
+  if (!user || !['hotel_manager', 'hotel_owner', 'admin', 'superadmin'].includes(user.role)) {
     return <Navigate to='/login' replace />;
   }
 
@@ -131,11 +170,13 @@ export default function HotelManagerDashboard() {
       location: '',
       description: '',
       price: '',
-      rating: '4.2',
-      availableRooms: '10',
+      rating: '',
+      availableRooms: '',
       image: '',
       lat: '',
       lng: '',
+      address: '', city: '', state: '', country: 'India', pinCode: '',
+      contactNumber: '', contactEmail: '', amenities: '', checkInTime: '', checkOutTime: '', cancellationPolicy: '',
     });
     setModalOpen(true);
   };
@@ -147,11 +188,15 @@ export default function HotelManagerDashboard() {
       location: h.location,
       description: h.description || '',
       price: String(h.price),
-      rating: String(h.rating),
-      availableRooms: String(h.availableRooms ?? 10),
+      rating: String(h.rating ?? 0),
+      availableRooms: String(h.availableRooms ?? 0),
       image: h.images?.[0] || '',
       lat: h.coordinates?.lat !== undefined ? String(h.coordinates.lat) : '',
       lng: h.coordinates?.lng !== undefined ? String(h.coordinates.lng) : '',
+      address: h.address || '', city: h.city || h.location || '', state: h.state || '', country: h.country || 'India',
+      pinCode: h.pinCode || '', contactNumber: h.contactNumber || '', contactEmail: h.contactEmail || '',
+      amenities: Array.isArray(h.amenities) ? h.amenities.join(', ') : '',
+      checkInTime: h.checkInTime || '', checkOutTime: h.checkOutTime || '', cancellationPolicy: h.cancellationPolicy || '',
     });
     setModalOpen(true);
   };
@@ -181,25 +226,35 @@ export default function HotelManagerDashboard() {
       location: form.location,
       description: form.description,
       price: Number(form.price),
-      rating: Number(form.rating),
-      availableRooms: Number(form.availableRooms),
-      image: form.image,
+      address: form.address, city: form.city, state: form.state, country: form.country,
+      pinCode: form.pinCode, contactNumber: form.contactNumber, contactEmail: form.contactEmail,
+      amenities: form.amenities.split(',').map((value) => value.trim()).filter(Boolean),
+      checkInTime: form.checkInTime, checkOutTime: form.checkOutTime, cancellationPolicy: form.cancellationPolicy,
+      ...(!hotelImageFile ? { image: form.image } : {}),
       coordinates:
         form.lat && form.lng ? { lat: Number(form.lat), lng: Number(form.lng) } : undefined,
     };
 
     try {
+      let hotelId = editingId;
       if (editingId) {
         await axios.put(`${API_BASE}/api/hotel-manager/hotels/${editingId}`, payload, getAuthHeader());
         toast.success('Hotel updated');
       } else {
-        await axios.post(`${API_BASE}/api/hotel-manager/hotels`, payload, getAuthHeader());
+        const response = await axios.post(`${API_BASE}/api/hotel-manager/hotels`, payload, getAuthHeader());
+        hotelId = response.data._id;
         toast.success('Hotel created');
       }
+      if (hotelImageFile && hotelId) {
+        const upload = new FormData();
+        upload.append('images', hotelImageFile);
+        await axios.post(`${API_BASE}/api/hotel-manager/hotels/${hotelId}/images`, upload, getAuthHeader());
+      }
+      setHotelImageFile(null);
       setModalOpen(false);
       fetchManagerData();
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to save hotel');
+    } catch (err) {
+      toast.error(axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message || 'Failed to save hotel' : 'Failed to save hotel');
     }
   };
 
@@ -238,8 +293,15 @@ export default function HotelManagerDashboard() {
           name: roomForm.name,
           type: roomForm.type,
           price: Number(roomForm.price),
-          availableRooms: Number(roomForm.availableRooms) || 1,
+          roomNumbers: roomForm.roomNumbers.split(/[,\n]/).map((value) => value.trim()).filter(Boolean),
           amenities: roomForm.amenities,
+          maxAdults: Number(roomForm.maxAdults),
+          maxChildren: Number(roomForm.maxChildren),
+          floor: roomForm.floor,
+          maxCapacity: Number(roomForm.maxCapacity),
+          bedType: roomForm.bedType,
+          bedCount: Number(roomForm.bedCount),
+          extraPersonCharge: Number(roomForm.extraPersonCharge),
         },
         getAuthHeader(),
       );
@@ -249,12 +311,19 @@ export default function HotelManagerDashboard() {
         name: '',
         type: 'Deluxe',
         price: '',
-        availableRooms: '5',
+        roomNumbers: '',
         amenities: 'Free Wi-Fi, Breakfast',
+        maxAdults: '2',
+        maxChildren: '0',
+        floor: '',
+        maxCapacity: '2',
+        bedType: 'Queen',
+        bedCount: '1',
+        extraPersonCharge: '0',
       });
       fetchManagerData();
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to add room');
+    } catch (err) {
+      toast.error(axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message || 'Failed to add room' : 'Failed to add room');
     }
   };
 
@@ -271,70 +340,97 @@ export default function HotelManagerDashboard() {
     }
   };
 
+  const updatePhysicalRoom = async (hotelId: string, roomId: string, physicalRoomId: string, update: { status?: string; housekeepingStatus?: string; maintenanceDetails?: string }) => {
+    try {
+      await axios.patch(
+        `${API_BASE}/api/hotel-manager/hotels/${hotelId}/rooms/${roomId}/physical-rooms/${physicalRoomId}`,
+        update,
+        getAuthHeader(),
+      );
+      fetchManagerData();
+    } catch (error) {
+      toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not update room status' : 'Could not update room status');
+    }
+  };
+
+  const roomRows = hotels.flatMap((hotel) => (hotel.rooms ?? []).flatMap((room) => (room.physicalRooms ?? []).map((unit) => ({ hotel, room, unit }))));
+  const physicalRooms = roomRows.map(({ unit }) => unit);
+  const today = new Date().toISOString().slice(0, 10);
+  const todaysArrivals = orders.filter((order) => order.checkInDate?.slice(0, 10) === today && order.status === 'confirmed' && order.paymentStatus === 'paid');
+  const todaysDepartures = orders.filter((order) => order.checkOutDate?.slice(0, 10) === today && order.status === 'checked_in');
+  const visibleOrders = activeTab === 'checkins' ? todaysArrivals
+    : activeTab === 'checkouts' ? todaysDepartures
+      : orders;
+  const dashboardStats = [
+    ['Total rooms', physicalRooms.length],
+    ['Available', physicalRooms.filter((room) => room.status === 'available' && ['clean', 'inspected', undefined].includes(room.housekeepingStatus)).length],
+    ['Occupied', physicalRooms.filter((room) => room.status === 'occupied').length],
+    ['Reserved', physicalRooms.filter((room) => room.status === 'reserved').length],
+    ['Maintenance', physicalRooms.filter((room) => room.status === 'maintenance').length],
+    ["Today's check-ins", orders.filter((order) => order.checkInDate?.slice(0, 10) === today).length],
+    ["Today's check-outs", orders.filter((order) => order.checkOutDate?.slice(0, 10) === today).length],
+    ['Upcoming bookings', orders.filter((order) => ['pending', 'confirmed', 'approved'].includes(order.status)).length],
+    ['Collected revenue', orders.filter((order) => order.paymentStatus === 'paid').reduce((sum, order) => sum + order.totalPrice, 0)],
+  ] as const;
+
   return (
-    <div className='min-h-screen bg-gray-50 dark:bg-gray-900 py-8 px-4'>
-      <div className='max-w-7xl mx-auto space-y-6'>
+    <main className='min-h-screen bg-gray-50 pb-24 text-gray-900 dark:bg-gray-900 dark:text-white md:pl-64 md:pb-8'>
+      <PartnerDashboardNav activeId={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} primaryIds={['overview', 'rooms', 'orders', 'checkins']} items={[
+        { id: 'overview', label: 'Home', icon: <Home className='h-5 w-5' /> },
+        { id: 'rooms', label: 'Rooms', icon: <BedDouble className='h-5 w-5' /> },
+        { id: 'availability', label: 'Availability', icon: <Clock3 className='h-5 w-5' /> },
+        { id: 'checkins', label: 'Arrivals', icon: <CalendarCheck className='h-5 w-5' /> },
+        { id: 'checkouts', label: 'Departures', icon: <CalendarDays className='h-5 w-5' /> },
+        { id: 'orders', label: 'Bookings', icon: <ClipboardList className='h-5 w-5' /> },
+        { id: 'housekeeping', label: 'Clean rooms', icon: <Sparkles className='h-5 w-5' /> },
+        { id: 'maintenance', label: 'Repairs', icon: <Wrench className='h-5 w-5' /> },
+        { id: 'reports', label: 'Reports', icon: <BarChart3 className='h-5 w-5' /> },
+        { id: 'profile', label: 'My account', icon: <CircleUserRound className='h-5 w-5' /> },
+        { id: 'nearest', label: 'Nearby hotels', icon: <Compass className='h-5 w-5' /> },
+      ]} />
+      <div className='mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-8'>
         {/* Top Banner */}
         <div className='bg-gradient-to-r from-indigo-600 to-blue-600 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
           <div>
             <p className='text-xs uppercase tracking-wider font-semibold text-indigo-100'>
-              Hotel Manager Portal
+              Hotel team
             </p>
             <h1 className='text-3xl font-extrabold mt-1'>Welcome, {user.name}</h1>
             <p className='text-indigo-100 text-sm mt-1'>
-              Manage your properties, guest bookings, and discover nearest hotels around you.
+              See today’s arrivals, bookings and room tasks.
             </p>
+            {user.role === 'hotel_manager' && <div className='mt-3 space-y-1 text-sm text-white/95'>
+              {hotels.map((hotel) => {
+                const ownerRef = hotel.owner || hotel.owners?.[0];
+                const ownerName = typeof ownerRef === 'string' ? 'Hotel owner' : ownerRef?.name || 'Hotel owner';
+                const ownerEmail = typeof ownerRef === 'string' ? '' : ownerRef?.email || '';
+                return <p key={hotel._id} className='rounded-lg bg-white/10 px-3 py-2'>You manage <strong>{hotel.name}</strong> · Access provided by {ownerName}{ownerEmail ? ` (${ownerEmail})` : ''}</p>;
+              })}
+              {hotels.length === 0 && <p className='rounded-lg bg-white/10 px-3 py-2'>No hotel is connected to your account. Ask your hotel owner to send an invitation, or contact TripSangi support.</p>}
+            </div>}
           </div>
           <div className='flex gap-3'>
-            <button
+            {user.role !== 'hotel_manager' && <button
               onClick={openCreateModal}
               className='inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-700 font-semibold hover:bg-indigo-50 transition shadow'
             >
               <Plus className='h-4 w-4' />
               Add Property
-            </button>
+            </button>}
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className='flex flex-wrap gap-2 border-b border-gray-200 dark:border-gray-700 pb-3'>
-          <button
-            onClick={() => setActiveTab('hotels')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl font-medium text-sm transition ${
-              activeTab === 'hotels'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700'
-            }`}
-          >
-            <HotelIcon className='h-4 w-4' />
-            My Hotels ({hotels.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('orders')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl font-medium text-sm transition ${
-              activeTab === 'orders'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700'
-            }`}
-          >
-            <ClipboardList className='h-4 w-4' />
-            Bookings ({orders.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('nearest')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl font-medium text-sm transition ${
-              activeTab === 'nearest'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700'
-            }`}
-          >
-            <Compass className='h-4 w-4' />
-            Nearest Hotels (Current Location)
-          </button>
-        </div>
+        {activeTab === 'overview' && <section aria-label='Hotel operations overview' className='grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5'>
+          {dashboardStats.map(([label, value]) => (
+            <div key={label} className='rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'>
+              <p className='text-xs text-gray-500'>{label}</p>
+              <p className='mt-1 text-xl font-bold text-gray-900 dark:text-white'>{label === 'Collected revenue' ? `₹${value.toLocaleString('en-IN')}` : value}</p>
+            </div>
+          ))}
+        </section>}
 
         {/* Tab Content */}
-        {activeTab === 'hotels' && (
+        {(activeTab === 'rooms' || activeTab === 'availability') && (
           <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'>
             {loading ? (
               <p className='text-gray-500'>Loading your hotels...</p>
@@ -378,7 +474,10 @@ export default function HotelManagerDashboard() {
                       <div className='mt-3 space-y-1.5'>
                         <div className='flex items-center justify-between text-xs'>
                           <span className='font-semibold text-gray-700 dark:text-gray-300'>
-                            Room Varieties ({h.rooms?.length || 0})
+                            Room Varieties ({h.rooms?.length || 0}) â€¢{' '}
+                            <span className='text-green-600 dark:text-green-400'>
+                              {h.rooms?.reduce((total, room) => total + (room.physicalRooms?.filter((unit) => unit.status === 'available' && ['clean', 'inspected', undefined].includes(unit.housekeepingStatus)).length ?? 0), 0) ?? 0} free
+                            </span>
                           </span>
                           <button
                             type='button'
@@ -395,27 +494,47 @@ export default function HotelManagerDashboard() {
                                 key={r._id}
                                 className='inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[11px] text-gray-800 dark:text-gray-200'
                               >
-                                {r.name} (₹{r.price})
+                                {r.name} (â‚¹{r.price} â€¢{' '}
+                                <span className='text-green-600 dark:text-green-400 font-semibold'>
+                                  {r.availableRooms} free
+                                </span>
+                                )
                                 <button
                                   type='button'
                                   onClick={() => handleDeleteRoom(h._id, r._id)}
                                   className='text-red-500 hover:text-red-700 font-bold ml-0.5'
                                   title='Delete room'
                                 >
-                                  ×
+                                  Ã—
                                 </button>
                               </span>
                             ))}
                           </div>
                         )}
+                        {h.rooms?.map((room) => (
+                          <div key={`units-${room._id}`} className='flex flex-wrap gap-1.5'>
+                            {(room.physicalRooms ?? []).map((unit) => (
+                              <label key={unit._id} className='inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[10px] dark:border-gray-600'>
+                                {unit.roomNumber}
+                                {activeTab === 'rooms' && <select value={unit.status} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { status: event.target.value })} aria-label={`Status of room ${unit.roomNumber}`} className='bg-transparent'>
+                                  {['occupied', 'reserved'].includes(unit.status) && <option value={unit.status} disabled>{unit.status}</option>}
+                                  {['available', 'maintenance', 'blocked'].map((status) => <option key={status} value={status}>{status}</option>)}
+                                </select>}
+                                {activeTab === 'rooms' && <select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(h._id, room._id, unit._id, { housekeepingStatus: event.target.value })} aria-label={`Housekeeping status of room ${unit.roomNumber}`} className='bg-transparent'>
+                                  {['clean', 'dirty', 'cleaning_in_progress', 'inspected'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
+                                </select>}
+                              </label>
+                            ))}
+                          </div>
+                        ))}
                       </div>
                     </div>
                     <div className='pt-3 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between'>
                       <div>
-                        <span className='font-bold text-blue-600 dark:text-blue-400'>₹{h.price}</span>
-                        <span className='text-xs text-gray-500'> / night • {h.availableRooms ?? 10} rooms</span>
+                        <span className='font-bold text-blue-600 dark:text-blue-400'>â‚¹{h.price}</span>
+                        <span className='text-xs text-gray-500'> / night · Status: {h.status || 'pending'}</span>
                       </div>
-                      <div className='flex gap-2'>
+                      {user.role !== 'hotel_manager' && <div className='flex gap-2'>
                         <button
                           onClick={() => openEditModal(h)}
                           className='p-2 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30'
@@ -430,7 +549,7 @@ export default function HotelManagerDashboard() {
                         >
                           <Trash2 className='h-4 w-4' />
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   </div>
                 </div>
@@ -439,9 +558,9 @@ export default function HotelManagerDashboard() {
           </div>
         )}
 
-        {activeTab === 'orders' && (
+        {(activeTab === 'orders' || activeTab === 'checkins' || activeTab === 'checkouts') && (
           <div className='bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-x-auto'>
-            {orders.length === 0 ? (
+            {visibleOrders.length === 0 ? (
               <p className='p-8 text-center text-gray-500 dark:text-gray-400'>
                 No bookings found for your properties yet.
               </p>
@@ -459,7 +578,7 @@ export default function HotelManagerDashboard() {
                   </tr>
                 </thead>
                 <tbody className='divide-y divide-gray-200 dark:divide-gray-700 text-sm'>
-                  {orders.map((order) => (
+                  {visibleOrders.map((order) => (
                     <tr key={order._id}>
                       <td className='p-4'>
                         <p className='font-semibold text-gray-900 dark:text-white'>
@@ -471,12 +590,12 @@ export default function HotelManagerDashboard() {
                         {order.user?.name} ({order.user?.email})
                       </td>
                       <td className='p-4 text-gray-600 dark:text-gray-300'>
-                        {new Date(order.checkInDate).toLocaleDateString()} →{' '}
+                        {new Date(order.checkInDate).toLocaleDateString()} â†’{' '}
                         {new Date(order.checkOutDate).toLocaleDateString()}
                       </td>
                       <td className='p-4 text-xs'>
                         <span className='uppercase font-semibold text-gray-800 dark:text-gray-200'>
-                          {order.paymentMethod || 'card'}
+                          {order.paymentMethod || 'not selected'}
                         </span>
                         <span
                           className={`ml-1.5 px-2 py-0.5 rounded-full font-bold ${
@@ -488,7 +607,7 @@ export default function HotelManagerDashboard() {
                           {order.paymentStatus || 'pending'}
                         </span>
                       </td>
-                      <td className='p-4 font-bold text-gray-900 dark:text-white'>₹{order.totalPrice}</td>
+                      <td className='p-4 font-bold text-gray-900 dark:text-white'>â‚¹{order.totalPrice}</td>
                       <td className='p-4'>
                         <span className='px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 capitalize'>
                           {order.status}
@@ -496,16 +615,13 @@ export default function HotelManagerDashboard() {
                       </td>
                       <td className='p-4'>
                         <select
-                          value={order.status}
-                          onChange={(e) => handleOrderStatus(order._id, e.target.value)}
+                          value={['checked_in', 'checked_out'].includes(order.status) ? order.status : ''}
+                          onChange={(e) => e.target.value && handleOrderStatus(order._id, e.target.value)}
                           className='px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-xs'
                         >
-                          <option value='pending'>Pending</option>
-                          <option value='approved'>Approved</option>
-                          <option value='confirmed'>Confirmed</option>
-                          <option value='completed'>Completed</option>
-                          <option value='rejected'>Rejected</option>
-                          <option value='cancelled'>Cancelled</option>
+                          <option value=''>Operations</option>
+                          {order.status === 'confirmed' && order.paymentStatus === 'paid' && <option value='checked_in'>Check in</option>}
+                          {order.status === 'checked_in' && <option value='checked_out'>Check out</option>}
                         </select>
                       </td>
                     </tr>
@@ -519,6 +635,26 @@ export default function HotelManagerDashboard() {
         {activeTab === 'nearest' && (
           <NearestHotelsSection title='Nearest Competitor & Nearby Hotels (Current Location)' />
         )}
+
+        {activeTab === 'housekeeping' && (
+          <section className='space-y-3 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'>
+            <h2 className='text-lg font-bold'>Housekeeping queue</h2>
+            {roomRows.filter(({ unit }) => unit.status !== 'occupied' && unit.status !== 'maintenance' && !['clean', 'inspected'].includes(unit.housekeepingStatus || 'clean')).map(({ hotel, room, unit }) => <div key={unit._id} className='flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0'><div><p className='font-semibold'>{hotel.name} · {unit.roomNumber}</p><p className='text-xs text-gray-500'>{room.name} · {unit.status} · {unit.housekeepingStatus || 'clean'}</p></div><select value={unit.housekeepingStatus || 'clean'} onChange={(event) => updatePhysicalRoom(hotel._id, room._id, unit._id, { housekeepingStatus: event.target.value })} className='rounded-lg border bg-transparent px-3 py-2 text-sm'>{['dirty', 'cleaning_in_progress', 'inspected', 'clean'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></div>)}
+            {!roomRows.some(({ unit }) => unit.status !== 'occupied' && unit.status !== 'maintenance' && !['clean', 'inspected'].includes(unit.housekeepingStatus || 'clean')) && <p className='py-5 text-center text-sm text-gray-500'>No rooms need housekeeping.</p>}
+          </section>
+        )}
+
+        {activeTab === 'maintenance' && (
+          <section className='space-y-3 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'>
+            <h2 className='text-lg font-bold'>Maintenance rooms</h2>
+            {roomRows.map(({ hotel, room, unit }) => <div key={unit._id} className='flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0'><div><p className='font-semibold'>{hotel.name} · {unit.roomNumber}</p><p className='text-xs text-gray-500'>{room.name} · {unit.maintenanceDetails || unit.notes || 'No maintenance note'}</p></div><div className='flex gap-2'><button onClick={() => { const details = window.prompt('Describe the maintenance issue:', unit.maintenanceDetails || ''); if (details !== null) void updatePhysicalRoom(hotel._id, room._id, unit._id, { maintenanceDetails: details }); }} className='rounded-lg border px-3 py-2 text-sm'>Update issue</button>{unit.status === 'maintenance' && <button onClick={() => { const clear = window.confirm('Has maintenance been completed? This returns the room to housekeeping before it can be sold.'); if (clear) void updatePhysicalRoom(hotel._id, room._id, unit._id, { maintenanceDetails: '' }); }} className='rounded-lg bg-blue-600 px-3 py-2 text-sm text-white'>Complete maintenance</button>}</div></div>)}
+            {!roomRows.some(({ unit }) => unit.status === 'maintenance' || unit.maintenanceDetails) && <p className='py-5 text-center text-sm text-gray-500'>No maintenance items.</p>}
+          </section>
+        )}
+
+        {activeTab === 'reports' && <section className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>{dashboardStats.map(([label, value]) => <article key={label} className='rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800'><p className='text-xs text-gray-500'>{label}</p><p className='mt-1 text-2xl font-bold'>{label === 'Collected revenue' ? `₹${value.toLocaleString('en-IN')}` : value}</p></article>)}</section>}
+
+        {activeTab === 'profile' && <section className='max-w-xl space-y-2 rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800'><h2 className='text-lg font-bold'>Staff profile</h2><p><span className='text-gray-500'>Name:</span> {user.name}</p><p><span className='text-gray-500'>Email:</span> {user.email}</p><p className='text-sm text-gray-500'>Hotel managers cannot change hotel ownership, payouts or account role. Contact the hotel owner to update your access.</p></section>}
       </div>
 
       {/* Add / Edit Modal */}
@@ -542,6 +678,18 @@ export default function HotelManagerDashboard() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
               />
+              <input type='text' placeholder='Street address' value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+              <div className='grid grid-cols-2 gap-2'>
+                <input placeholder='State' value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input required placeholder='Country' value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input placeholder='PIN code' value={form.pinCode} onChange={(e) => setForm({ ...form, pinCode: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input type='tel' placeholder='Contact number' value={form.contactNumber} onChange={(e) => setForm({ ...form, contactNumber: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input type='email' placeholder='Contact email' value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input type='time' aria-label='Check-in time' value={form.checkInTime} onChange={(e) => setForm({ ...form, checkInTime: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+                <input type='time' aria-label='Check-out time' value={form.checkOutTime} onChange={(e) => setForm({ ...form, checkOutTime: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+              </div>
+              <input placeholder='Amenities (comma separated)' value={form.amenities} onChange={(e) => setForm({ ...form, amenities: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
+              <textarea placeholder='Cancellation policy' rows={2} value={form.cancellationPolicy} onChange={(e) => setForm({ ...form, cancellationPolicy: e.target.value })} className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white' />
               <input
                 type='text'
                 placeholder='City / Location (e.g. Darjeeling, West Bengal)'
@@ -550,29 +698,13 @@ export default function HotelManagerDashboard() {
                 onChange={(e) => setForm({ ...form, location: e.target.value })}
                 className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
               />
-              <div className='grid grid-cols-3 gap-2'>
+              <div className='grid grid-cols-1 gap-2'>
                 <input
                   type='number'
                   placeholder='Price/night'
                   required
                   value={form.price}
                   onChange={(e) => setForm({ ...form, price: e.target.value })}
-                  className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-                />
-                <input
-                  type='number'
-                  step='0.1'
-                  max='5'
-                  placeholder='Rating'
-                  value={form.rating}
-                  onChange={(e) => setForm({ ...form, rating: e.target.value })}
-                  className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-                />
-                <input
-                  type='number'
-                  placeholder='Rooms'
-                  value={form.availableRooms}
-                  onChange={(e) => setForm({ ...form, availableRooms: e.target.value })}
                   className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
                 />
               </div>
@@ -608,6 +740,19 @@ export default function HotelManagerDashboard() {
                 onChange={(e) => setForm({ ...form, image: e.target.value })}
                 className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
               />
+              <label className='block rounded-lg border border-dashed border-gray-300 p-3 text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300'>
+                Upload a hotel image (JPG, PNG, WebP · up to 5 MB)
+                <input type='file' accept='image/jpeg,image/png,image/webp' className='mt-2 block w-full text-xs' onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+                    toast.error('Choose a JPG, PNG, or WebP image up to 5 MB');
+                    return;
+                  }
+                  setHotelImageFile(file);
+                }} />
+                {hotelImageFile && <span className='mt-1 block text-xs'>{hotelImageFile.name}</span>}
+              </label>
               <textarea
                 placeholder='Description'
                 rows={3}
@@ -664,13 +809,25 @@ export default function HotelManagerDashboard() {
                   onChange={(e) => setRoomForm({ ...roomForm, price: e.target.value })}
                   className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm'
                 />
-                <input
-                  type='number'
-                  placeholder='Rooms'
-                  value={roomForm.availableRooms}
-                  onChange={(e) => setRoomForm({ ...roomForm, availableRooms: e.target.value })}
-                  className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm'
-                />
+              </div>
+              <textarea
+                required
+                rows={2}
+                placeholder='Unique room numbers (e.g. 101, 102, 103)'
+                value={roomForm.roomNumbers}
+                onChange={(e) => setRoomForm({ ...roomForm, roomNumbers: e.target.value })}
+                className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm'
+              />
+              <div className='grid grid-cols-2 gap-3'>
+                <input placeholder='Floor (optional)' value={roomForm.floor} onChange={(e) => setRoomForm({ ...roomForm, floor: e.target.value })} className='w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' />
+                <label className='text-xs text-gray-500'>Capacity per room<input type='number' min={1} max={30} value={roomForm.maxCapacity} onChange={(e) => setRoomForm({ ...roomForm, maxCapacity: e.target.value })} className='mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' /></label>
+              </div>
+              <div className='grid grid-cols-2 gap-2'>
+                <label className='text-xs text-gray-500'>Max adults<input type='number' min={1} value={roomForm.maxAdults} onChange={(e) => setRoomForm({ ...roomForm, maxAdults: e.target.value })} className='mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' /></label>
+                <label className='text-xs text-gray-500'>Max children<input type='number' min={0} value={roomForm.maxChildren} onChange={(e) => setRoomForm({ ...roomForm, maxChildren: e.target.value })} className='mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' /></label>
+                <input placeholder='Bed type' value={roomForm.bedType} onChange={(e) => setRoomForm({ ...roomForm, bedType: e.target.value })} className='w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' />
+                <label className='text-xs text-gray-500'>Beds<input type='number' min={1} value={roomForm.bedCount} onChange={(e) => setRoomForm({ ...roomForm, bedCount: e.target.value })} className='mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' /></label>
+                <label className='text-xs text-gray-500'>Extra guest charge<input type='number' min={0} value={roomForm.extraPersonCharge} onChange={(e) => setRoomForm({ ...roomForm, extraPersonCharge: e.target.value })} className='mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white' /></label>
               </div>
               <input
                 type='text'
@@ -689,6 +846,6 @@ export default function HotelManagerDashboard() {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }

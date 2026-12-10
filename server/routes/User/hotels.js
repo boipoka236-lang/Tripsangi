@@ -1,8 +1,13 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Hotel from '../../models/hotel.js';
+import HotelOrder from '../../models/Order/HotelOrder.js';
+import HotelReview from '../../models/HotelReview.js';
 import Location from '../../models/Location.js';
 import { auth,protect,verifyAdmin } from '../../middleware/auth.js';
 import { haversineKm, resolveCoords } from '../../utils/geo.js';
+import { ensureHotelRoomIds } from '../../utils/ensureHotelRoomIds.js';
+import { isSellablePhysicalRoom } from '../../services/hotelRoomOperations.js';
 
 const router = express.Router();
 
@@ -18,8 +23,9 @@ router.get('/nearest', async (req, res) => {
       return res.status(400).json({ message: 'Valid lat and lng query parameters are required' });
     }
 
+    const publicHotelFilter = { $or: [{ status: 'approved' }, { status: { $exists: false } }] };
     const [hotels, locations] = await Promise.all([
-      Hotel.find().lean(),
+      Hotel.find(publicHotelFilter).lean(),
       Location.find().select('name city country coordinates').lean(),
     ]);
 
@@ -65,7 +71,7 @@ router.get('/nearest', async (req, res) => {
 /* -------------------- GET ALL HOTELS -------------------- */
 router.get('/', async (req, res) => {
   try {
-    const hotels = await Hotel.find().sort({ createdAt: -1 });
+    const hotels = await Hotel.find({ $or: [{ status: 'approved' }, { status: { $exists: false } }] }).sort({ createdAt: -1 });
     res.json(hotels);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
@@ -76,9 +82,15 @@ router.get('/', async (req, res) => {
 router.get('/location/:location', async (req, res) => {
   try {
     const location = req.params.location;
+    const hotelLocationFilter = mongoose.isValidObjectId(location)
+      ? { $or: [{ locationId: location }, { location }] }
+      : { location: { $regex: location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } };
 
     const hotels = await Hotel.find({
-      location: { $regex: location, $options: 'i' }, // case-insensitive
+      $and: [
+        { $or: [{ status: 'approved' }, { status: { $exists: false } }] },
+        hotelLocationFilter,
+      ],
     }).sort({ createdAt: -1 });
 
     res.json(hotels);
@@ -88,17 +100,117 @@ router.get('/location/:location', async (req, res) => {
   }
 });
 
+router.get('/:id/reviews', async (req, res) => {
+  try {
+    const reviews = await HotelReview.find({ hotel: req.params.id, status: 'published' })
+      .populate('user', 'name')
+      .sort({ createdAt: -1 });
+    res.json(reviews);
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load hotel reviews' });
+  }
+});
+
+router.get('/:id/availability', async (req, res) => {
+  try {
+    const checkIn = new Date(req.query.checkInDate);
+    const checkOut = new Date(req.query.checkOutDate);
+    if (!Number.isFinite(checkIn.getTime()) || !Number.isFinite(checkOut.getTime()) || checkOut <= checkIn) {
+      return res.status(400).json({ message: 'Valid check-in and check-out dates are required' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid hotel ID' });
+    }
+    await ensureHotelRoomIds(req.params.id);
+    const hotel = await Hotel.findOne({
+      _id: req.params.id,
+      $or: [{ status: 'approved' }, { status: { $exists: false } }],
+    });
+    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
+
+    const now = new Date();
+    const rooms = hotel.rooms.map((room) => {
+      const physicalCapacity = room.physicalRooms?.length
+        ? room.physicalRooms.filter(isSellablePhysicalRoom).length
+        : room.totalRooms ?? room.availableRooms ?? 0;
+      const reserved = (room.reservations ?? []).filter(
+        (reservation) =>
+          (reservation.status === 'confirmed' ||
+            (reservation.status === 'pending' && (!reservation.expiresAt || reservation.expiresAt > now))) &&
+          reservation.checkInDate < checkOut &&
+          reservation.checkOutDate > checkIn,
+      ).reduce((count, reservation) => count + (Number(reservation.roomCount) || 1), 0);
+      return {
+        _id: room._id,
+        name: room.name,
+        type: room.type,
+        price: room.price,
+        maxAdults: room.maxAdults,
+        maxChildren: room.maxChildren,
+        amenities: room.amenities,
+        images: room.images,
+        availableRooms: Math.max(0, physicalCapacity - reserved),
+      };
+    });
+    res.json({ hotelId: hotel._id, checkInDate: checkIn, checkOutDate: checkOut, rooms });
+  } catch (error) {
+    console.error('Failed to load hotel room availability:', error.message);
+    res.status(500).json({ message: 'Could not load room availability' });
+  }
+});
+
+router.post('/:id/reviews', protect, async (req, res) => {
+  try {
+    const { bookingId, rating, text = '', images = [] } = req.body;
+    const ratingValue = Number(rating);
+    if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(bookingId)) {
+      return res.status(400).json({ message: 'A valid completed booking is required' });
+    }
+    if (!Number.isInteger(ratingValue) || ratingValue < 1 || ratingValue > 5) {
+      return res.status(400).json({ message: 'Rating must be from 1 to 5 stars' });
+    }
+    if (typeof text !== 'string' || text.length > 3000) {
+      return res.status(400).json({ message: 'Review text must be 3000 characters or fewer' });
+    }
+    const booking = await HotelOrder.findOne({
+      _id: bookingId,
+      hotel: req.params.id,
+      user: req.user.id,
+      status: { $in: ['checked_out', 'completed'] },
+    });
+    if (!booking) return res.status(403).json({ message: 'Only guests with a completed stay can review this hotel' });
+
+    const safeImages = Array.isArray(images)
+      ? images.filter((image) => typeof image === 'string' && /^https:\/\//i.test(image)).slice(0, 5)
+      : [];
+    const review = await HotelReview.create({
+      hotel: req.params.id,
+      booking: booking._id,
+      user: req.user.id,
+      rating: ratingValue,
+      text: text.trim(),
+      images: safeImages,
+    });
+    const aggregate = await HotelReview.aggregate([
+      { $match: { hotel: new mongoose.Types.ObjectId(req.params.id), status: 'published' } },
+      { $group: { _id: null, rating: { $avg: '$rating' }, count: { $sum: 1 } } },
+    ]);
+    const totals = aggregate[0] ?? { rating: 0, count: 0 };
+    await Hotel.findByIdAndUpdate(req.params.id, {
+      rating: Math.round(totals.rating * 10) / 10,
+      reviewCount: totals.count,
+    });
+    res.status(201).json(review);
+  } catch (error) {
+    if (error?.code === 11000) return res.status(409).json({ message: 'This booking already has a review' });
+    console.error('Failed to submit hotel review:', error.message);
+    res.status(500).json({ message: 'Could not submit hotel review' });
+  }
+});
+
 // Add comment
 router.post('/:id/comment', protect, async (req, res) => {
-  const { text } = req.body;
-  if (!text) return res.status(400).json({ message: 'Comment text is required' });
-
-  const hotel = await Hotel.findById(req.params.id);
-  if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
-
-  hotel.comments.push({ user: req.user.id, text });
-  await hotel.save();
-  res.json(hotel.comments);
+  return res.status(410).json({ message: 'Hotel comments are disabled. Submit a verified review after checkout.' });
 });
 router.put('/:id/like', protect, async (req, res) => {
   const hotel = await Hotel.findById(req.params.id);
@@ -114,10 +226,22 @@ router.put('/:id/like', protect, async (req, res) => {
   res.json({ likes: hotel.likes.length });
 });
 
+/* -------------------- RATE HOTEL (1-5 STARS) -------------------- */
+router.post('/:id/rate', protect, async (req, res) => {
+  return res.status(410).json({ message: 'A completed booking is required. Use the verified review endpoint.' });
+});
+
 /* -------------------- GET HOTEL BY ID -------------------- */
 router.get('/:id', async (req, res) => {
   try {
-    const hotel = await Hotel.findById(req.params.id).populate('comments.user', 'name').lean();
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid hotel ID' });
+    }
+    await ensureHotelRoomIds(req.params.id);
+    const hotel = await Hotel.findOne({
+      _id: req.params.id,
+      $or: [{ status: 'approved' }, { status: { $exists: false } }],
+    }).populate('comments.user', 'name').lean();
     if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
 
     let locationText = typeof hotel.location === 'string' ? hotel.location : '';
@@ -145,20 +269,8 @@ router.get('/:id', async (req, res) => {
 });
 
 /* -------------------- REQUEST CANCELLATION -------------------- */
-router.post('/:id/cancel', protect, async (req, res) => {
-  try {
-    const hotel = await Hotel.findById(req.params.id);
-    if (!hotel) return res.status(404).json({ message: 'Hotel not found' });
-
-    // Mark as cancellation requested
-    hotel.cancellationRequested = true;
-    await hotel.save();
-
-    res.json({ message: 'Cancellation request sent. Waiting for approval.' });
-  } catch (error) {
-    console.error('❌ Failed to request cancellation:', error.message);
-    res.status(500).json({ message: 'Server error' });
-  }
+router.post('/:id/cancel', protect, async (_req, res) => {
+  return res.status(410).json({ message: 'Hotels cannot be cancelled through this endpoint. Cancel your hotel booking instead.' });
 });
 /* -------------------- UPDATE ROOM AVAILABILITY -------------------- */
 router.patch(

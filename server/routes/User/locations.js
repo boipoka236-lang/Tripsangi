@@ -166,8 +166,13 @@ router.get('/:id/hotels', async (req, res) => {
   }
 
   try {
-    const hotels = await Hotel.find({ location: id })
-      .select('name price rating image')
+    const hotels = await Hotel.find({
+      $and: [
+        { $or: [{ status: 'approved' }, { status: { $exists: false } }] },
+        { $or: [{ locationId: id }, { location: id }] },
+      ],
+    })
+      .select('name price rating image images location locationId coordinates')
       .sort({ price: 1 });
 
     res.status(200).json(hotels);
