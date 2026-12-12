@@ -175,6 +175,7 @@ export default function HotelOwnerDashboard() {
   const [creatingHotel, setCreatingHotel] = useState(false);
   const [editingHotelId, setEditingHotelId] = useState<string | null>(null);
   const [savingHotel, setSavingHotel] = useState(false);
+  const [uploadingHotelPhotos, setUploadingHotelPhotos] = useState(false);
   const [deletingHotelId, setDeletingHotelId] = useState<string | null>(null);
   const [profile, setProfile] = useState<OwnerProfile | null>(null);
   const [profileForm, setProfileForm] = useState({ businessName: '', legalName: '', businessAddress: '', gstin: '' });
@@ -260,22 +261,61 @@ export default function HotelOwnerDashboard() {
     }, () => toast.error('Could not detect your location. Allow location access and try again.'));
   };
 
+  const hotelFormBusy = savingHotel || uploadingHotelPhotos;
+
+  const clearSelectedHotelPhotos = () => {
+    hotelPhotoPreviews.forEach((url) => URL.revokeObjectURL(url));
+    setHotelPhotos([]);
+    setHotelPhotoPreviews([]);
+  };
+
+  const updateHotelPhotos = (hotelId: string, photos: Pick<OwnerHotel, 'images' | 'imageAssets' | 'coverImage'>) => {
+    setData((current) => ({
+      ...current,
+      hotels: current.hotels.map((hotel) => hotel._id === hotelId ? { ...hotel, ...photos } : hotel),
+    }));
+  };
+
+  const uploadHotelPhotos = async (hotelId: string) => {
+    const upload = new FormData();
+    const photos = await Promise.all(hotelPhotos.map(optimizeHotelPhoto));
+    photos.forEach((photo) => upload.append('images', photo));
+    const { data: uploaded } = await axios.post<Pick<OwnerHotel, 'images' | 'imageAssets' | 'coverImage'>>(
+      `${API_BASE}/api/hotel-owner/hotels/${hotelId}/images`, upload,
+      { headers: { Authorization: `Bearer ${token}` }, withCredentials: true },
+    );
+    updateHotelPhotos(hotelId, uploaded);
+    clearSelectedHotelPhotos();
+  };
+
+  const uploadSelectedHotelPhotos = async (hotelId: string) => {
+    if (hotelFormBusy || !hotelPhotos.length) return;
+    setUploadingHotelPhotos(true);
+    try {
+      await uploadHotelPhotos(hotelId);
+      toast.success('Hotel photos uploaded.');
+    } catch (error) {
+      const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      toast.error(message || 'Could not upload hotel photos. Please try again.');
+    } finally {
+      setUploadingHotelPhotos(false);
+    }
+  };
+
   const saveHotel = async (event: FormEvent) => {
     event.preventDefault();
-    if (savingHotel) return;
+    if (hotelFormBusy) return;
     let savedHotelId: string | null = null;
     if (!hotelForm.name.trim() || !hotelForm.location.trim() || !hotelForm.address.trim()) {
       return toast.error('Enter the hotel name, location and street address before saving.');
     }
-    const images = photoUrls.split(/[\n,]/).map((url) => url.trim()).filter(Boolean);
+    const existingImages = data.hotels.find((hotel) => hotel._id === editingHotelId)?.images ?? [];
+    const images = [...new Set(photoUrls.split(/[\n,]/).map((url) => url.trim()).filter(Boolean))]
+      .filter((url) => !existingImages.includes(url));
     if ((!editingHotelId || addingRoomCategories) && (!roomCategories.length || roomCategories.some((room) => !room.name.trim() || !room.price || !room.roomNumbers.trim()))) {
       return toast.error('Complete each room with a category name, nightly price, and room numbers.');
     }
-    const existingImages = editingHotelId ? data.hotels.find((hotel) => hotel._id === editingHotelId)?.images?.length || 0 : 0;
-    if (existingImages + images.length + hotelPhotos.length === 0) {
-      return toast.error('Add at least one hotel photo before saving.');
-    }
-    if (images.some((url) => !/^https:\/\//i.test(url)) || existingImages + images.length + hotelPhotos.length > 10) {
+    if (images.some((url) => !/^https:\/\//i.test(url)) || existingImages.length + images.length + hotelPhotos.length > 10) {
       return toast.error('Use secure photo URLs and add no more than 10 hotel photos.');
     }
     setSavingHotel(true);
@@ -311,19 +351,13 @@ export default function HotelOwnerDashboard() {
         images,
         rooms: roomCategories.map(serializeRoom),
       };
-      const response = await axios.request<OwnerHotel>({
+      const { data: savedHotel } = await axios.request<OwnerHotel>({
         method: editingHotelId ? 'PUT' : 'POST',
         url: editingHotelId ? `${API_BASE}/api/hotel-owner/hotels/${editingHotelId}` : `${API_BASE}/api/hotel-owner/hotels`,
         data: payload,
         ...auth,
       });
-      savedHotelId = response.data._id;
-      if (editingHotelId && addingRoomCategories) {
-        const roomResponse = await axios.post<{ rooms?: OwnerRoom[] }>(`${API_BASE}/api/hotel-owner/hotels/${editingHotelId}/rooms`,
-          { rooms: roomCategories.map(serializeRoom) }, auth);
-        if (Array.isArray(roomResponse.data.rooms)) response.data.rooms = roomResponse.data.rooms;
-      }
-      const savedHotel = response.data as OwnerHotel;
+      savedHotelId = savedHotel._id;
       setData((current) => ({
         ...current,
         hotels: editingHotelId
@@ -331,52 +365,35 @@ export default function HotelOwnerDashboard() {
           : [savedHotel, ...current.hotels],
         stats: { ...current.stats, totalHotels: editingHotelId ? current.stats.totalHotels : current.stats.totalHotels + 1 },
       }));
+      setPhotoUrls('');
+      if (editingHotelId && addingRoomCategories) {
+        const { data: { rooms } } = await axios.post<{ rooms?: OwnerRoom[] }>(`${API_BASE}/api/hotel-owner/hotels/${editingHotelId}/rooms`,
+          { rooms: roomCategories.map(serializeRoom) }, auth);
+        if (Array.isArray(rooms)) {
+          setData((current) => ({
+            ...current,
+            hotels: current.hotels.map((hotel) => hotel._id === savedHotel._id ? { ...hotel, rooms } : hotel),
+          }));
+        }
+        setAddingRoomCategories(false);
+        setRoomCategories([emptyRoom()]);
+      }
+      if (hotelPhotos.length) await uploadHotelPhotos(savedHotel._id);
+
       setHotelForm(emptyHotelForm());
       setAddingCustomLocation(false);
-      hotelPhotoPreviews.forEach((url) => URL.revokeObjectURL(url));
-      setHotelPhotos([]);
-      setHotelPhotoPreviews([]);
-      setPhotoUrls('');
       setRoomCategories([emptyRoom()]);
       setAddingRoomCategories(false);
       setCreatingHotel(false);
       setEditingHotelId(null);
       toast.success(editingHotelId ? 'Hotel updated.' : 'Hotel submitted for review.');
-
-      // Hotel data is saved now. Upload large photos in the background so the
-      // owner does not have to wait for Cloudinary before returning to the list.
-      const photosToUpload = [...hotelPhotos];
-      if (photosToUpload.length) {
-        void (async () => {
-          try {
-            const upload = new FormData();
-            const optimizedPhotos = await Promise.all(photosToUpload.map(optimizeHotelPhoto));
-            optimizedPhotos.forEach((file) => upload.append('images', file));
-            const imageResponse = await axios.post<{ images?: string[]; imageAssets?: OwnerHotel['imageAssets']; coverImage?: string }>(`${API_BASE}/api/hotel-owner/hotels/${savedHotel._id}/images`, upload, auth);
-            if (Array.isArray(imageResponse.data.images)) {
-              setData((current) => ({
-                ...current,
-                hotels: current.hotels.map((hotel) => hotel._id === savedHotel._id
-                  ? { ...hotel, images: imageResponse.data.images, imageAssets: imageResponse.data.imageAssets, coverImage: imageResponse.data.coverImage }
-                  : hotel),
-              }));
-            }
-            toast.success('Hotel photos uploaded.');
-          } catch (error) {
-            const message = axios.isAxiosError<{ message?: string }>(error)
-              ? error.response?.data?.message || 'Hotel photos could not be uploaded.'
-              : 'Hotel photos could not be uploaded.';
-            toast.error(message);
-          }
-        })();
-      }
     } catch (error) {
-      const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not save hotel.' : 'Could not save hotel.';
+      const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       if (savedHotelId) {
-        toast.error(`Hotel details were saved, but a follow-up step failed: ${message}`);
+        toast.error(`Hotel details were saved. ${message || 'Please retry the remaining changes.'}`);
         setEditingHotelId(savedHotelId);
       } else {
-        toast.error(message);
+        toast.error(message || 'Could not save hotel.');
       }
     } finally {
       setSavingHotel(false);
@@ -389,12 +406,7 @@ export default function HotelOwnerDashboard() {
         `${API_BASE}/api/hotel-owner/hotels/${hotelId}/images`, options,
         { headers: { Authorization: `Bearer ${token}` }, withCredentials: true },
       );
-      setData((current) => ({
-        ...current,
-        hotels: current.hotels.map((hotel) => hotel._id === hotelId
-          ? { ...hotel, images: response.data.images, imageAssets: response.data.imageAssets, coverImage: response.data.coverImage }
-          : hotel),
-      }));
+      updateHotelPhotos(hotelId, response.data);
       toast.success(options.removeUrls?.length ? 'Hotel photo removed.' : 'Cover photo updated.');
     } catch (error) {
       toast.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not update hotel photos.' : 'Could not update hotel photos.');
@@ -641,7 +653,7 @@ export default function HotelOwnerDashboard() {
             <div className='flex flex-wrap gap-2'>
               <Link to='/admin/hotels' className='rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 dark:border-gray-700 dark:text-gray-200'>View hotel list</Link>
               <Link to='/hotel-owner/tourist-spots/new' className='rounded-xl border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-700 dark:border-blue-900 dark:text-blue-300'>Add tourist spot</Link>
-              <button type='button' onClick={() => { setEditingHotelId(null); setAddingCustomLocation(false); setAddingRoomCategories(false); setEditingRoom(null); setAddingPhysicalRoomHotelId(null); setHotelForm(emptyHotelForm()); setHotelPhotos([]); setPhotoUrls(''); setRoomCategories([emptyRoom()]); setCreatingHotel(true); }} className='rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white'><Plus className='mr-1 inline h-4 w-4' />Add hotel</button>
+              <button type='button' disabled={hotelFormBusy} onClick={() => { setEditingHotelId(null); setAddingCustomLocation(false); setAddingRoomCategories(false); setEditingRoom(null); setAddingPhysicalRoomHotelId(null); setHotelForm(emptyHotelForm()); clearSelectedHotelPhotos(); setPhotoUrls(''); setRoomCategories([emptyRoom()]); setCreatingHotel(true); }} className='rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50'><Plus className='mr-1 inline h-4 w-4' />Add hotel</button>
             </div>
           </div>
           {creatingHotel && <form onSubmit={saveHotel} className='space-y-5 rounded-2xl border bg-white p-4 dark:bg-gray-900 md:p-6'>
@@ -679,7 +691,7 @@ export default function HotelOwnerDashboard() {
                 <p className='text-xs text-slate-500'>Add up to 10 JPG, JPEG, PNG or WebP photos, up to 5 MB each. You can save without photos.</p>
                 <label className='flex cursor-pointer items-center gap-2 rounded-xl border border-dashed p-4 text-sm'>
                   <UploadCloud className='h-5 w-5 text-blue-600' />Choose hotel photos
-                  <input type='file' accept='image/jpeg,image/png,image/webp' multiple className='sr-only' onChange={(event) => {
+                  <input type='file' accept='image/jpeg,image/png,image/webp' multiple disabled={hotelFormBusy} className='sr-only' onChange={(event) => {
                     const selected = Array.from(event.target.files || []);
                     event.target.value = '';
                     const valid = selected.filter((file) => {
@@ -700,9 +712,14 @@ export default function HotelOwnerDashboard() {
                     setHotelPhotoPreviews((current) => [...current, ...accepted.map((file) => URL.createObjectURL(file))]);
                   }} />
                 </label>
-                {editingHotelId && (data.hotels.find((hotel) => hotel._id === editingHotelId)?.images || []).map((url) => <div key={url} className='inline-flex flex-col gap-1 rounded-lg border p-2'><img src={url} alt='Hotel photo' className='h-24 w-32 rounded object-cover' /><div className='flex gap-2 text-xs'><button type='button' onClick={() => void manageHotelPhoto(editingHotelId, { primaryUrl: url })} className='text-blue-700'>Set cover</button><button type='button' onClick={() => void manageHotelPhoto(editingHotelId, { removeUrls: [url] })} className='text-rose-600'>Remove</button></div></div>)}
-                {hotelPhotos.length > 0 && <div className='grid grid-cols-2 gap-3 sm:grid-cols-3'>{hotelPhotos.map((file, index) => <div key={`${file.name}-${index}`} className='relative rounded-lg border p-2'><img src={hotelPhotoPreviews[index]} alt={file.name} className='h-24 w-full rounded object-cover' /><span className='block truncate text-xs'>{file.name}</span><button type='button' onClick={() => { URL.revokeObjectURL(hotelPhotoPreviews[index]); setHotelPhotoPreviews((current) => current.filter((_, i) => i !== index)); setHotelPhotos((current) => current.filter((_, i) => i !== index)); }} className='absolute right-1 top-1 rounded-full bg-white px-2 text-rose-600' aria-label={`Remove ${file.name}`}>×</button></div>)}</div>}
-                <textarea value={photoUrls} onChange={(event) => setPhotoUrls(event.target.value)} rows={2} placeholder='Or paste secure image URL(s), one per line' className='w-full rounded-lg border bg-transparent p-3 text-sm' />
+                {editingHotelId && (data.hotels.find((hotel) => hotel._id === editingHotelId)?.images || []).map((url) => <div key={url} className='inline-flex flex-col gap-1 rounded-lg border p-2'><img src={url} alt='Hotel photo' className='h-24 w-32 rounded object-cover' /><div className='flex gap-2 text-xs'><button type='button' disabled={hotelFormBusy} onClick={() => void manageHotelPhoto(editingHotelId, { primaryUrl: url })} className='text-blue-700'>Set cover</button><button type='button' disabled={hotelFormBusy} onClick={() => void manageHotelPhoto(editingHotelId, { removeUrls: [url] })} className='text-rose-600'>Remove</button></div></div>)}
+                {hotelPhotos.length > 0 && <div className='grid grid-cols-2 gap-3 sm:grid-cols-3'>{hotelPhotos.map((file, index) => <div key={`${file.name}-${index}`} className='relative rounded-lg border p-2'><img src={hotelPhotoPreviews[index]} alt={file.name} className='h-24 w-full rounded object-cover' /><span className='block truncate text-xs'>{file.name}</span><button type='button' disabled={hotelFormBusy} onClick={() => { URL.revokeObjectURL(hotelPhotoPreviews[index]); setHotelPhotoPreviews((current) => current.filter((_, i) => i !== index)); setHotelPhotos((current) => current.filter((_, i) => i !== index)); }} className='absolute right-1 top-1 rounded-full bg-white px-2 text-rose-600' aria-label={`Remove ${file.name}`}>×</button></div>)}</div>}
+                {editingHotelId && hotelPhotos.length > 0 && (
+                  <button type='button' disabled={hotelFormBusy} onClick={() => void uploadSelectedHotelPhotos(editingHotelId)} className='rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50'>
+                    {uploadingHotelPhotos ? 'Uploading…' : 'Upload selected photos'}
+                  </button>
+                )}
+                <textarea value={photoUrls} disabled={hotelFormBusy} onChange={(event) => setPhotoUrls(event.target.value)} rows={2} placeholder='Or paste secure image URL(s), one per line' className='w-full rounded-lg border bg-transparent p-3 text-sm' />
               </section>
 
             {!editingHotelId && <>
@@ -744,8 +761,8 @@ export default function HotelOwnerDashboard() {
               </>}
             </section>}
             <div className='flex flex-col-reverse gap-2 sm:flex-row'>
-              <button type='button' onClick={() => { setCreatingHotel(false); setEditingHotelId(null); setAddingRoomCategories(false); setAddingCustomLocation(false); }} className='w-full rounded-lg border p-3 font-semibold sm:flex-1'>Cancel</button>
-              <button type='submit' disabled={savingHotel} className='w-full rounded-lg bg-blue-600 p-3 font-semibold text-white disabled:cursor-wait disabled:opacity-60 sm:flex-1'>{savingHotel ? 'Saving…' : editingHotelId ? (addingRoomCategories ? 'Save hotel and add room category' : 'Save hotel settings') : 'Submit hotel for verification'}</button>
+              <button type='button' disabled={hotelFormBusy} onClick={() => { setCreatingHotel(false); setEditingHotelId(null); setAddingRoomCategories(false); setAddingCustomLocation(false); clearSelectedHotelPhotos(); }} className='w-full rounded-lg border p-3 font-semibold disabled:opacity-50 sm:flex-1'>Cancel</button>
+              <button type='submit' disabled={hotelFormBusy} className='w-full rounded-lg bg-blue-600 p-3 font-semibold text-white disabled:cursor-wait disabled:opacity-60 sm:flex-1'>{savingHotel ? 'Saving…' : editingHotelId ? (addingRoomCategories ? 'Save hotel and add room category' : 'Save hotel settings') : 'Submit hotel for verification'}</button>
             </div>
           </form>}
           <div className='grid gap-3 md:grid-cols-2'>
@@ -758,7 +775,7 @@ export default function HotelOwnerDashboard() {
                 <p className='mt-4 text-sm text-slate-500'>{rooms.length} room categories · {physicalRoomCount} rooms · {assignedManagers.length ? `${assignedManagers.length} manager${assignedManagers.length === 1 ? '' : 's'} connected` : 'No manager connected'}</p>
                 <p className='mt-1 text-xs text-slate-500'>Check-in {hotel.checkInTime || 'not set'} · Checkout {hotel.checkOutTime || 'not set'}</p>
                 <div className='mt-3 flex flex-wrap gap-2'>
-                <button type='button' onClick={() => {
+                <button type='button' disabled={hotelFormBusy} onClick={() => {
                   const hotelLocation = typeof hotel.location === 'string' ? hotel.location.trim().toLowerCase() : '';
                   const linkedLocation = locations.find((item) => (hotel.locationId && item._id === hotel.locationId) || (typeof item.name === 'string' && item.name.trim().toLowerCase() === hotelLocation));
                   setEditingHotelId(hotel._id);
@@ -767,12 +784,12 @@ export default function HotelOwnerDashboard() {
                   setEditingRoom(null);
                   setAddingPhysicalRoomHotelId(null);
                   setRoomCategories([emptyRoom()]);
-                  setHotelPhotos([]);
+                  clearSelectedHotelPhotos();
                   setPhotoUrls('');
                   setHotelForm({ ...emptyHotelForm(), name: hotel.name || '', location: linkedLocation?.name || hotel.location || '', locationId: linkedLocation?._id || '', address: hotel.address || '', description: hotel.description || '', checkInTime: hotel.checkInTime || '', checkOutTime: hotel.checkOutTime || '', allowEarlyCheckIn: hotel.allowEarlyCheckIn || false, allowLateCheckOut: hotel.allowLateCheckOut || false, googleMapsLink: hotel.googleMapsLink || '', lat: hotel.coordinates?.lat === undefined ? '' : String(hotel.coordinates.lat), lng: hotel.coordinates?.lng === undefined ? '' : String(hotel.coordinates.lng), price: hotel.price === undefined ? '' : String(hotel.price), amenities: (hotel.amenities || []).join(', ') });
                   setCreatingHotel(true);
-                }} className='rounded-lg border px-3 py-2 text-sm font-medium'><Pencil className='mr-1 inline h-4 w-4' />Edit hotel</button>
-                <button type='button' onClick={() => void deleteHotel(hotel._id)} disabled={deletingHotelId === hotel._id} className='rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-700 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300'><Trash2 className='mr-1 inline h-4 w-4' />{deletingHotelId === hotel._id ? 'Deleting…' : 'Delete hotel'}</button>
+                }} className='rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50'><Pencil className='mr-1 inline h-4 w-4' />Edit hotel</button>
+                <button type='button' onClick={() => void deleteHotel(hotel._id)} disabled={hotelFormBusy || deletingHotelId === hotel._id} className='rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-700 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300'><Trash2 className='mr-1 inline h-4 w-4' />{deletingHotelId === hotel._id ? 'Deleting…' : 'Delete hotel'}</button>
                 </div>
                 <div className='mt-4 space-y-3 border-t pt-3'>
                   <div className='flex flex-wrap items-center justify-between gap-2'><h4 className='font-semibold'>Rooms & categories</h4><button type='button' onClick={() => setAddingPhysicalRoomHotelId(hotel._id)} disabled={!rooms.some((room) => room._id)} className='rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50'><Plus className='mr-1 inline h-4 w-4' />Add room</button></div>

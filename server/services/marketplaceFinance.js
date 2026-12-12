@@ -99,9 +99,7 @@ export async function requireEligibleVendor(vendorId, role) {
   const readiness = await fetchRazorpayLinkedAccountReadiness(vendor.razorpayLinkedAccountId, vendor.razorpayRouteProductId);
   if (!readiness.eligible) {
     vendor.vendorSettlementStatus = 'pending';
-    if (readiness.accountStatus === 'suspended') vendor.razorpayLinkedAccountStatus = 'suspended';
-    else if (readiness.accountStatus === 'rejected') vendor.razorpayLinkedAccountStatus = 'rejected';
-    else if (readiness.accountStatus === 'activated' && readiness.productStatus === 'under_review') vendor.razorpayLinkedAccountStatus = 'under_review';
+    vendor.razorpayLinkedAccountStatus = readiness.linkedAccountStatus;
     await vendor.save();
     throw new VendorEligibilityError('Razorpay does not currently confirm an active Route account with an activated settlement configuration. Payouts are blocked; contact TripSangi support.');
   }

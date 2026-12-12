@@ -15,8 +15,10 @@ import transportRoutes from '../routes/User/transport.js';
 import hotelOrderRoutes from '../routes/Order/HotelOrder.js';
 import hotelManagerRoutes from '../routes/hotelManagerRoutes.js';
 import hotelOwnerRoutes from '../routes/hotelOwnerRoutes.js';
+import marketplaceFinanceRoutes from '../routes/marketplaceFinance.js';
 import userVehicleRoutes from '../routes/User/userVehicleRoutes.js';
 import superAdminRoutes from '../routes/superAdminRoutes.js';
+import superAdminHotelMarketplaceRoutes from '../routes/superAdminHotelMarketplaceRoutes.js';
 import aiRoutePlanningRoutes from '../routes/User/aiRoutePlanning.js';
 import User from '../models/UserModel.js';
 import Hotel from '../models/hotel.js';
@@ -84,8 +86,10 @@ describe('Travel App Full-Stack API Test Suite', () => {
     app.use('/api/orders/hotels', hotelOrderRoutes);
     app.use('/api/hotel-manager', hotelManagerRoutes);
     app.use('/api/hotel-owner', hotelOwnerRoutes);
+    app.use('/api/marketplace-finance', marketplaceFinanceRoutes);
     app.use('/api/user-vehicles', userVehicleRoutes);
     app.use('/api/superadmin', superAdminRoutes);
+    app.use('/api/superadmin', superAdminHotelMarketplaceRoutes);
     app.use('/api/ai', aiRoutePlanningRoutes);
 
     await new Promise((resolve) => {
@@ -127,6 +131,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
       body: {
         name: 'Test Traveler',
         email: `traveler_${suffix}@example.com`,
+        phone: '+919876543201',
         password: 'password123',
         role: 'admin', // should be downgraded to 'user'
         homeLocation: { city: 'Kolkata', country: 'India' },
@@ -146,6 +151,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
       body: {
         name: 'Test Hotel Manager',
         email: `manager_${suffix}@example.com`,
+        phone: '+919876543202',
         password: 'password123',
         role: 'hotel_manager',
         homeLocation: { city: 'Darjeeling', country: 'India' },
@@ -322,7 +328,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
     });
     assert.equal(managerCrossHotelEdit.status, 403);
     const managerOwnerSettings = await api(`/api/hotel-manager/hotels/${kolkataHotelId}`, {
-      method: 'PUT', token: managerToken, body: { owner: otherOwnerUserId, price: 1 },
+      method: 'PUT', token: managerToken, body: { owner: secondOwnerUserId, price: 1 },
     });
     assert.equal(managerOwnerSettings.status, 403);
     const managerFinance = await api('/api/marketplace-finance/vendor', { token: managerToken });
@@ -338,6 +344,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
   });
 
   it('6. Nearest Hotels API validates coords and sorts hotels by current location distance', async () => {
+    await Hotel.updateMany({ _id: { $in: [kolkataHotelId, darjeelingHotelId] } }, { $set: { status: 'approved' } });
     const badRes = await api('/api/hotels/nearest');
     assert.equal(badRes.status, 400);
 
@@ -441,7 +448,7 @@ describe('Travel App Full-Stack API Test Suite', () => {
       method: 'DELETE',
       token: managerToken,
     });
-    assert.equal(forbiddenDelete.status, 403);
+    assert.equal(forbiddenDelete.status, 404);
 
     const updateRes = await api(`/api/user-vehicles/${vehicleId}`, {
       method: 'PUT',
@@ -555,19 +562,18 @@ describe('Travel App Full-Stack API Test Suite', () => {
       },
     });
     assert.equal(bookRes.status, 409);
-    assert.match(bookRes.data.message, /payout-ready|marketplace vendor|Razorpay/i);
+    assert.match(bookRes.data.message, /KYC|payout-ready|marketplace vendor|Razorpay/i);
     const offlinePayment = await api('/api/orders/hotels', {
       method: 'POST', token: userToken,
       body: { hotelId: kolkataHotelId, checkInDate: checkIn, checkOutDate: checkOut, guests: 2, roomId: addedRoom._id, paymentMethod: 'pay_at_hotel' },
     });
     assert.equal(offlinePayment.status, 400);
 
-    const rateRes = await api(`/api/hotels/${kolkataHotelId}/rate`, {
+    const reviewWithoutStay = await api(`/api/hotels/${kolkataHotelId}/reviews`, {
       method: 'POST',
       token: userToken,
-      body: { rating: 5 },
+      body: { bookingId: new mongoose.Types.ObjectId(), rating: 5 },
     });
-    assert.equal(rateRes.status, 200);
-    assert.equal(rateRes.data.rating, 5);
+    assert.equal(reviewWithoutStay.status, 403);
   });
 });

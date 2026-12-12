@@ -251,9 +251,7 @@ router.post('/hotel-owners/:id/razorpay-route-account', protect, superAdminOnly,
     }
     const readiness = await fetchRazorpayLinkedAccountReadiness(accountId, productId);
     if (!readiness.eligible) {
-      vendor.razorpayLinkedAccountStatus = readiness.accountStatus === 'suspended' ? 'suspended'
-        : readiness.accountStatus === 'rejected' ? 'rejected'
-          : readiness.accountStatus === 'under_review' ? 'under_review' : 'submitted';
+      vendor.razorpayLinkedAccountStatus = readiness.linkedAccountStatus;
       vendor.vendorSettlementStatus = 'pending';
       await vendor.save();
       await VendorVerificationEvent.create({ owner: vendor._id, stage: 'razorpay', action: 'provider_status', actor: req.user.id, status: vendor.razorpayLinkedAccountStatus, reason: 'Razorpay did not confirm activated settlement eligibility.', providerReference: readiness.accountId || accountId });

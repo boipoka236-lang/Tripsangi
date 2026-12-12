@@ -155,6 +155,7 @@ router.post('/', protect, async (req, res) => {
     });
 
     const roomObjectId = new mongoose.Types.ObjectId(String(selectedRoom._id));
+    const paymentExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
     const reservation = await Hotel.findOneAndUpdate(
       {
         _id: hotel._id,
@@ -253,7 +254,7 @@ router.post('/', protect, async (req, res) => {
             roomCount: requestedRoomCount,
             unitIds: reservedUnitIdsForBooking,
             status: 'pending',
-            expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            expiresAt: paymentExpiresAt,
           },
         },
       },
@@ -292,20 +293,17 @@ router.post('/', protect, async (req, res) => {
       couponClaimedId = couponToIncrement._id;
     }
 
+    const transfer = makeRouteTransfer({ vendor, amountPaise: allocation.vendorAmountPaise, bookingId: booking._id, category: 'hotel' });
     const razorpayOrder = await createRazorpayOrder({
       bookingId: booking._id,
       amountPaise: totalAmountPaise,
       notes: { bookingId: String(booking._id), hotelId: String(hotel._id), userId: String(req.user.id) },
-      transfers: [makeRouteTransfer({ vendor, amountPaise: allocation.vendorAmountPaise, bookingId: booking._id, category: 'hotel' })],
+      transfers: transfer ? [transfer] : [],
     });
     booking.razorpayOrderId = razorpayOrder.id;
-    booking.paymentExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    booking.paymentExpiresAt = paymentExpiresAt;
 
-    try {
-      await booking.save();
-    } catch (saveError) {
-      throw saveError;
-    }
+    await booking.save();
 
     reservationId = null;
     couponClaimedId = null;
@@ -316,6 +314,7 @@ router.post('/', protect, async (req, res) => {
       orderId: razorpayOrder.id,
       amount: razorpayOrder.amount,
       currency: razorpayOrder.currency,
+      timeout: Math.max(0, Math.floor((paymentExpiresAt.getTime() - Date.now()) / 1000)),
     };
     return res.status(201).json(response);
   } catch (error) {
@@ -359,15 +358,38 @@ router.post('/:id/razorpay/verify', protect, async (req, res) => {
     if (booking.paymentMethod !== 'razorpay' || booking.razorpayOrderId !== orderId) {
       return res.status(409).json({ message: 'Payment order does not match this booking' });
     }
+    if (booking.paymentStatus !== 'pending' || booking.status !== 'pending') {
+      return res.status(409).json({ message: 'This booking is no longer pending payment.' });
+    }
+    const roomId = new mongoose.Types.ObjectId(booking.roomId);
+    const findActiveHold = () => ({
+      _id: booking.hotel,
+      rooms: {
+        $elemMatch: {
+          _id: roomId,
+          reservations: {
+            $elemMatch: {
+              bookingId: booking._id,
+              $or: [
+                { status: 'confirmed' },
+                { status: 'pending', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
+              ],
+            },
+          },
+        },
+      },
+    });
+    if (!(await Hotel.exists(findActiveHold()))) {
+      return res.status(409).json({ message: 'Your room hold expired. If you were charged, contact support with your booking ID.' });
+    }
     const payment = await verifyCapturedRazorpayPayment({
       orderId,
       paymentId,
       signature,
       amountPaise: Math.round(booking.totalPrice * 100),
     });
-    const roomId = new mongoose.Types.ObjectId(booking.roomId);
     const reservationConfirmation = await Hotel.updateOne(
-      { _id: booking.hotel, rooms: { $elemMatch: { _id: roomId, 'reservations.bookingId': booking._id } } },
+      findActiveHold(),
       {
         $set: { 'rooms.$[room].reservations.$[reservation].status': 'confirmed' },
         $unset: { 'rooms.$[room].reservations.$[reservation].expiresAt': '' },

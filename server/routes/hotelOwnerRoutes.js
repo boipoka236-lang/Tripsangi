@@ -18,6 +18,10 @@ import { hotelOwnerQuery, isHotelOwner } from '../services/hotelAccess.js';
 import { normalizeInternationalPhone } from '../services/phone.js';
 
 const router = express.Router();
+const deleteCloudinaryPhotos = (keys) => Promise.allSettled(
+  keys.filter(Boolean).map((key) => cloudinary.uploader.destroy(key, { resource_type: 'image' })),
+);
+
 const ownerOnly = (req, res, next) => {
   if (req.user?.role !== 'hotel_owner') {
     return res.status(403).json({ message: 'Hotel owner access only.' });
@@ -157,7 +161,7 @@ router.post('/tourist-spots', uploadTouristSpotImages, async (req, res) => {
 router.get('/dashboard', async (req, res) => {
   try {
     const hotels = await Hotel.find(hotelOwnerQuery(req.user.id))
-      .select('_id name location locationId address description status rooms manager managers owners checkInTime checkOutTime allowEarlyCheckIn allowLateCheckOut googleMapsLink coordinates images amenities price createdAt')
+      .select('_id name location locationId address description status rooms manager managers owners checkInTime checkOutTime allowEarlyCheckIn allowLateCheckOut googleMapsLink coordinates images coverImage amenities price createdAt')
       .populate('manager', 'name email')
       .populate('managers', 'name email')
       .populate('owners', 'name email')
@@ -379,8 +383,10 @@ router.post('/hotels', async (req, res) => {
 router.post('/hotels/:hotelId/images', async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.hotelId)) return res.status(400).json({ message: 'Invalid hotel ID.' });
-    const hotel = await Hotel.findOne({ _id: req.params.hotelId, ...hotelOwnerQuery(req.user.id) });
+    const hotel = await Hotel.findOne({ _id: req.params.hotelId, ...hotelOwnerQuery(req.user.id) })
+      .select('images imageAssets coverImage __v');
     if (!hotel) return res.status(404).json({ message: 'Hotel not found for this owner.' });
+    if (hotel.images?.length >= 10) return res.status(400).json({ message: 'A hotel can have no more than 10 photos.' });
     req.hotel = hotel;
     return next();
   } catch (error) {
@@ -388,24 +394,35 @@ router.post('/hotels/:hotelId/images', async (req, res, next) => {
     return res.status(500).json({ message: 'Could not verify hotel ownership.' });
   }
 }, uploadHotelImages, async (req, res) => {
+  const uploads = (req.files || []).map(({ path: url, filename: objectKey }) => ({ url, objectKey }));
+  if (!uploads.length) return res.status(400).json({ message: 'Choose at least one hotel photo.' });
+  const discardUploads = () => deleteCloudinaryPhotos(uploads.map(({ objectKey }) => objectKey));
+  const hotel = req.hotel;
+  const images = [...(hotel.images || []), ...uploads.map(({ url }) => url)];
+  if (images.length > 10) {
+    await discardUploads();
+    return res.status(400).json({ message: 'A hotel can have no more than 10 photos.' });
+  }
+  if (uploads.some(({ url, objectKey }) => typeof url !== 'string' || !url.startsWith('https://') || !objectKey)) {
+    await discardUploads();
+    return res.status(502).json({ message: 'The photo storage service returned an incomplete upload. Please try again.' });
+  }
   try {
-    const uploadedImages = Array.isArray(req.files) ? req.files.map((file) => file.path).filter(Boolean) : [];
-    if (!uploadedImages.length) return res.status(400).json({ message: 'Choose at least one hotel photo.' });
-    const hotel = req.hotel;
-    if ((hotel.images || []).length + uploadedImages.length > 10) return res.status(400).json({ message: 'A hotel can have no more than 10 photos.' });
-    const hadCover = Boolean(hotel.coverImage || hotel.images?.length);
-    hotel.images = [...(hotel.images || []), ...uploadedImages];
-    const objectKeys = (req.files || []).map((file) => file.filename || file.public_id || '');
-    hotel.imageAssets = [...(hotel.imageAssets || []), ...uploadedImages.map((url, index) => ({
-      url,
-      objectKey: objectKeys[index] || '',
-      isPrimary: !hadCover && index === 0,
-      uploadedAt: new Date(),
+    hotel.images = images;
+    hotel.coverImage ||= images[0];
+    hotel.imageAssets = [...(hotel.imageAssets || []), ...uploads.map((upload) => ({
+      ...upload,
+      isPrimary: upload.url === hotel.coverImage,
     }))];
-    if (!hotel.coverImage) hotel.coverImage = uploadedImages[0];
-    await hotel.save();
+    // Document.save sends its extra filter directly to MongoDB.
+    hotel.$where = hotelOwnerQuery(new mongoose.Types.ObjectId(req.user.id));
+    await hotel.save({ validateModifiedOnly: true });
     return res.status(201).json({ images: hotel.images, imageAssets: hotel.imageAssets, coverImage: hotel.coverImage });
   } catch (error) {
+    if (error instanceof mongoose.Error.VersionError || error instanceof mongoose.Error.DocumentNotFoundError) {
+      await discardUploads();
+      return res.status(409).json({ message: 'This hotel changed during the upload. Refresh the hotel and try again.' });
+    }
     console.error('Hotel owner image upload failed:', error.message);
     return res.status(500).json({ message: 'Could not save hotel photos.' });
   }
@@ -439,7 +456,7 @@ router.patch('/hotels/:hotelId/images', async (req, res) => {
     ]).filter(Boolean));
     const deletedKeys = removedAssets.filter((asset) => asset.objectKey && !referencedUrls.has(asset.url)).map((asset) => asset.objectKey);
     if (deletedKeys.length && isCloudinaryConfigured) {
-      await Promise.allSettled(deletedKeys.map((key) => cloudinary.v2.uploader.destroy(key, { resource_type: 'image' })));
+      await deleteCloudinaryPhotos(deletedKeys);
     }
     return res.json({ images: hotel.images, imageAssets: hotel.imageAssets, coverImage: hotel.coverImage });
   } catch (error) {

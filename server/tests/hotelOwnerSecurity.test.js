@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
+import { Readable, Writable } from 'node:stream';
 import HotelManagerAssignment from '../models/HotelManagerAssignment.js';
 import HotelManagerInvitation from '../models/HotelManagerInvitation.js';
 import HotelOrder from '../models/Order/HotelOrder.js';
@@ -10,11 +11,19 @@ import HotelOwnerBankVerification from '../models/HotelOwnerBankVerification.js'
 import { isKycApproved, publicKycStatus } from '../services/vendorVerificationWorkflow.js';
 import { splitAmountPaise, requireHotelMarketplaceVendor } from '../services/marketplaceFinance.js';
 import { getVendorPayoutReadiness } from '../services/marketplaceFinance.js';
-import { fetchRazorpayLinkedAccountReadiness, isValidRazorpayPaymentSignature } from '../services/razorpay.js';
+import { createRazorpayOrder, fetchRazorpayLinkedAccountReadiness, isValidRazorpayPaymentSignature } from '../services/razorpay.js';
 import { hasHotelManagerAccess, hotelOwnerIds, hotelOwnerQuery, isHotelOwner } from '../services/hotelAccess.js';
 import { normalizeInternationalPhone } from '../services/phone.js';
 import { decryptOwnerDocumentBuffer, encryptOwnerDocumentBuffer, encryptOwnerPan, maskEncryptedOwnerPan } from '../services/secureOwnerDocuments.js';
 import { isSellablePhysicalRoom, recordRoomCheckout, setRoomHousekeeping } from '../services/hotelRoomOperations.js';
+
+const activeRouteProduct = {
+  id: 'acc_prd_test',
+  account_id: 'acc_test',
+  product_name: 'route',
+  activation_status: 'activated',
+  active_configuration: { settlements: { account_number: 'private', ifsc_code: 'private' } },
+};
 
 describe('hotel owner and manager security invariants', () => {
   it('keeps bank and Route setup locked until an administrator-approved KYC record exists', () => {
@@ -116,8 +125,8 @@ describe('hotel owner and manager security invariants', () => {
     HotelOwnerCompliance.findOne = () => ({ select: () => ({ lean: async () => ({ documentsStatus: 'verified' }) }) });
     HotelOwnerBankVerification.findOne = () => ({ select: () => ({ lean: async () => ({ status: 'verified' }) }) });
     globalThis.fetch = async () => ({ ok: true, json: async () => globalThis.fetch.count++ === 0
-      ? { id: 'acc_test', status: 'activated' }
-      : { id: 'acc_prd_test', status: 'activated', active_configuration: { settlements: { account_number: 'private' } } } });
+      ? { id: 'acc_test', status: 'created' }
+      : activeRouteProduct });
     globalThis.fetch.count = 0;
     try {
       let saved = false;
@@ -140,27 +149,90 @@ describe('hotel owner and manager security invariants', () => {
     }
   });
 
-  it('requires live Razorpay account and active settlement configuration before marking Route ready', async () => {
-    const prior = { keyId: process.env.RAZORPAY_KEY_ID, keySecret: process.env.RAZORPAY_KEY_SECRET, fetch: globalThis.fetch };
+  it('uses the Razorpay v2 Route endpoints and requires an activated product with settlement details', async (t) => {
+    const prior = { keyId: process.env.RAZORPAY_KEY_ID, keySecret: process.env.RAZORPAY_KEY_SECRET, routeEnabled: process.env.RAZORPAY_ROUTE_ENABLED };
     process.env.RAZORPAY_KEY_ID = 'test-key';
     process.env.RAZORPAY_KEY_SECRET = 'test-secret';
-    const replies = [
-      { id: 'acc_test', status: 'activated' },
-      { id: 'acc_prd_test', status: 'activated', active_configuration: { settlements: { account_number: 'private', ifsc_code: 'private' } } },
-    ];
-    globalThis.fetch = async () => ({ ok: true, json: async () => replies.shift() });
+    process.env.RAZORPAY_ROUTE_ENABLED = 'true';
+    let accountStatus = 'created';
+    let product = activeRouteProduct;
+    const transfer = { account: 'acc_test', amount: 850, currency: 'INR' };
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      switch (url) {
+        case 'https://api.razorpay.com/v2/accounts/acc_test':
+          return { ok: true, json: async () => ({ id: 'acc_test', status: accountStatus }) };
+        case 'https://api.razorpay.com/v2/accounts/acc_test/products/acc_prd_test':
+          return { ok: true, json: async () => product };
+        case 'https://api.razorpay.com/v1/orders':
+          assert.equal(options.method, 'POST');
+          assert.deepEqual(JSON.parse(options.body), {
+            amount: 1000, currency: 'INR', receipt: 'booking-test', transfers: [transfer],
+          });
+          return { ok: true, json: async () => ({ id: 'order_test', amount: 1000, currency: 'INR' }) };
+        default:
+          assert.fail('Unexpected Razorpay URL: ' + url);
+      }
+    });
     try {
       const ready = await fetchRazorpayLinkedAccountReadiness('acc_test', 'acc_prd_test');
       assert.equal(ready.eligible, true);
+      assert.equal(ready.linkedAccountStatus, 'activated');
       assert.equal(JSON.stringify(ready).includes('private'), false);
-      globalThis.fetch = async () => ({ ok: true, json: async () => ({ id: 'acc_prd_test', status: 'under_review' }) });
+      product = { ...activeRouteProduct, activation_status: 'under_review' };
       const pending = await fetchRazorpayLinkedAccountReadiness('acc_test', 'acc_prd_test');
       assert.equal(pending.eligible, false);
+      assert.equal(pending.linkedAccountStatus, 'under_review');
+      product = { ...activeRouteProduct, account_id: 'acc_other' };
+      assert.equal((await fetchRazorpayLinkedAccountReadiness('acc_test', 'acc_prd_test')).eligible, false);
+      product = { ...activeRouteProduct, active_configuration: { settlements: {} } };
+      assert.equal((await fetchRazorpayLinkedAccountReadiness('acc_test', 'acc_prd_test')).eligible, false);
+      product = activeRouteProduct;
+      accountStatus = 'suspended';
+      const suspended = await fetchRazorpayLinkedAccountReadiness('acc_test', 'acc_prd_test');
+      assert.equal(suspended.eligible, false);
+      assert.equal(suspended.linkedAccountStatus, 'suspended');
+      const order = await createRazorpayOrder({ bookingId: 'booking-test', amountPaise: 1000, transfers: [transfer] });
+      assert.equal(order.id, 'order_test');
     } finally {
-      globalThis.fetch = prior.fetch;
       if (prior.keyId === undefined) delete process.env.RAZORPAY_KEY_ID; else process.env.RAZORPAY_KEY_ID = prior.keyId;
       if (prior.keySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET; else process.env.RAZORPAY_KEY_SECRET = prior.keySecret;
+      if (prior.routeEnabled === undefined) delete process.env.RAZORPAY_ROUTE_ENABLED; else process.env.RAZORPAY_ROUTE_ENABLED = prior.routeEnabled;
     }
+  });
+
+  it('passes hotel photo multipart data through the Cloudinary v2 streaming API', { timeout: 3000 }, async (t) => {
+    const previousUrl = process.env.CLOUDINARY_URL;
+    process.env.CLOUDINARY_URL = 'cloudinary://test-key:test-secret@tripsangi-test';
+    t.after(() => {
+      if (previousUrl === undefined) delete process.env.CLOUDINARY_URL;
+      else process.env.CLOUDINARY_URL = previousUrl;
+    });
+    const { default: sdk } = await import('cloudinary');
+    t.mock.method(sdk.uploader, 'upload_stream', () => { throw new Error('The storage adapter requires Cloudinary v2.'); });
+    const upload = t.mock.method(sdk.v2.uploader, 'upload_stream', (options, complete) => {
+      assert.equal(options.folder, 'tripsangi/hotels');
+      return new Writable({
+        write(_chunk, _encoding, done) { done(); },
+        final(done) {
+          complete(null, { secure_url: 'https://example.test/hotel.png', public_id: 'tripsangi/hotels/photo' });
+          done();
+        },
+      });
+    });
+    const { uploadHotelImages } = await import('../middleware/hotelUploadMiddleware.js');
+    const form = new FormData();
+    form.append('images', new Blob(['photo'], { type: 'image/png' }), 'hotel.png');
+    const request = new Request('https://example.test', { method: 'POST', body: form });
+    const bytes = Buffer.from(await request.arrayBuffer());
+    const req = Readable.from(bytes);
+    req.headers = { 'content-type': request.headers.get('content-type'), 'content-length': String(bytes.length) };
+    await new Promise((resolve, reject) => {
+      const res = { status: (status) => ({ json: ({ message }) => reject(new Error(status + ' ' + message)) }) };
+      uploadHotelImages(req, res, resolve);
+    });
+    assert.equal(upload.mock.callCount(), 1);
+    assert.equal(req.files[0].path, 'https://example.test/hotel.png');
+    assert.equal(req.files[0].filename, 'tripsangi/hotels/photo');
   });
 
   it('stores only hashed invitation tokens and keeps pending invite uniqueness', () => {

@@ -1,7 +1,7 @@
+import './config/env.js';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -29,11 +29,6 @@ import connectDB from './utils/connection.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-// The server-specific environment file must override shared root defaults.
-// For example, a platform administrator can enable Route here after Razorpay
-// confirms marketplace activation; credentials and eligibility are still
-// checked independently before any hotel booking can proceed.
-dotenv.config({ path: path.join(__dirname, '.env'), override: true });
 
 const app = express();
 // Match the Vite development proxy target so the API works with the default
