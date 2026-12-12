@@ -8,7 +8,7 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "npm --prefix project install && npm --prefix project run build",
+   "build": "npm --prefix project install --include=dev && npm --prefix project run build",
     "start": "node server/index.js",
     "start:prod": "npm run build && npm start",
     "dev": "npx concurrently -n API,WEB -c blue,green \"npx nodemon server/index.js\" \"cd project && npx vite\"",
