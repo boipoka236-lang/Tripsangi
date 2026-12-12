@@ -1,7 +1,13 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
+
+const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  // Resolve index.html and frontend files from this directory even when the
+  // deployment runs Vite from the repository root.
+  root: projectRoot,
   plugins: [react()],
   optimizeDeps: {
     exclude: ['lucide-react'],
