@@ -1,25 +1,24 @@
+import './env.js';
 import cloudinary from 'cloudinary';
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-// This module is imported by route dependencies before server/index.js runs.
-// Load the server-local environment before configuring the Cloudinary SDK.
-const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(serverDirectory, '../.env') });
+const client = cloudinary.v2;
+const credentials = {
+  cloud_name: process.env.CLOUDINARY_CLOUD?.trim() || process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+  api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+  api_secret: process.env.CLOUDINARY_API_SECRET?.trim(),
+};
 
-// `CLOUDINARY_CLOUD` is the deployment variable used by TripSangi. Keep the
-// Cloudinary SDK's conventional name as a backwards-compatible fallback.
-const cloudName = process.env.CLOUDINARY_CLOUD || process.env.CLOUDINARY_CLOUD_NAME;
+function configureCloudinary() {
+  try {
+    // The SDK reads CLOUDINARY_URL when separate credentials are absent.
+    const explicitCredentials = Object.values(credentials).every(Boolean) ? credentials : {};
+    const { cloud_name, api_key, api_secret } = client.config({ ...explicitCredentials, secure: true });
+    return Boolean(cloud_name && api_key && api_secret);
+  } catch {
+    console.error('Cloudinary configuration is invalid. Check CLOUDINARY_URL in the server environment.');
+    return false;
+  }
+}
 
-export const isCloudinaryConfigured = Boolean(
-  cloudName && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
-);
-
-if (isCloudinaryConfigured) cloudinary.v2.config({
-  cloud_name: cloudName,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
-
-export default cloudinary;
+export const isCloudinaryConfigured = configureCloudinary();
+export default client;

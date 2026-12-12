@@ -77,6 +77,7 @@ interface RazorpayPaymentOrder {
   orderId: string;
   amount: number;
   currency: 'INR';
+  timeout: number;
 }
 
 interface RazorpayCheckoutResponse {
@@ -94,6 +95,7 @@ declare global {
       name: string;
       description: string;
       order_id: string;
+      timeout: number;
       prefill: { name?: string; email?: string };
       theme: { color: string };
       handler: (response: RazorpayCheckoutResponse) => void;
@@ -105,22 +107,28 @@ declare global {
   }
 }
 
-const loadRazorpayCheckout = () => new Promise<boolean>((resolve) => {
-  if (window.Razorpay) return resolve(true);
-  const existingScript = document.querySelector<HTMLScriptElement>('script[data-razorpay-checkout]');
-  if (existingScript) {
-    existingScript.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true });
-    existingScript.addEventListener('error', () => resolve(false), { once: true });
-    return;
-  }
-  const script = document.createElement('script');
-  script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-  script.async = true;
-  script.dataset.razorpayCheckout = 'true';
-  script.onload = () => resolve(Boolean(window.Razorpay));
-  script.onerror = () => resolve(false);
-  document.body.appendChild(script);
-});
+let razorpayCheckoutLoad: Promise<boolean> | undefined;
+
+function loadRazorpayCheckout(): Promise<boolean> {
+  if (window.Razorpay) return Promise.resolve(true);
+  razorpayCheckoutLoad ??= new Promise<boolean>((resolve) => {
+    const script = document.createElement('script');
+    const finish = (loaded: boolean) => {
+      window.clearTimeout(timer);
+      script.onload = null;
+      script.onerror = null;
+      if (!loaded) script.remove();
+      resolve(loaded);
+    };
+    const timer = window.setTimeout(() => finish(false), 15_000);
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => finish(Boolean(window.Razorpay));
+    script.onerror = () => finish(false);
+    document.body.appendChild(script);
+  }).finally(() => { razorpayCheckoutLoad = undefined; });
+  return razorpayCheckoutLoad;
+}
 
 const formatDateInput = (date: Date) =>
   new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -308,15 +316,18 @@ export default function HotelDetailsPage() {
     : 0;
   const estimatedSubtotal = activeRoom ? nights * activeRoom.price * roomCount + extraGuestEstimate : 0;
 
-  const openRazorpayCheckout = async (booking: BookingConfirmation & { payment?: RazorpayPaymentOrder }) => {
+  const openRazorpayCheckout = (booking: BookingConfirmation & { payment?: RazorpayPaymentOrder }) => {
     const payment = booking.payment;
     if (!payment || payment.provider !== 'razorpay') {
       toast.error('Razorpay order details were not returned. No payment was taken.');
       return;
     }
-    const loaded = await loadRazorpayCheckout();
-    if (!loaded || !window.Razorpay) {
+    if (!window.Razorpay) {
       toast.error('Razorpay Checkout could not be loaded. Please try again.');
+      return;
+    }
+    if (payment.timeout <= 0) {
+      toast.error('The room hold expired. Please start checkout again.');
       return;
     }
     const checkout = new window.Razorpay({
@@ -326,6 +337,7 @@ export default function HotelDetailsPage() {
       name: 'TripSangi',
       description: `${hotel.name} · ${booking.roomName}`,
       order_id: payment.orderId,
+      timeout: payment.timeout,
       prefill: { name: user?.name, email: user?.email },
       theme: { color: '#2563eb' },
       handler: async (response) => {
@@ -342,7 +354,7 @@ export default function HotelDetailsPage() {
           toast.success('Payment verified and hotel booking confirmed');
         } catch (error) {
           console.error('Razorpay verification failed', error);
-          toast.error('Payment could not be verified. Your booking is not confirmed; contact support before retrying.');
+          toast.error(`Payment could not be verified. Contact support with booking ID ${booking._id} before retrying.`);
         }
       },
       modal: { ondismiss: () => toast('Payment window closed. Your room is held briefly while you decide.') },
@@ -355,6 +367,7 @@ export default function HotelDetailsPage() {
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingOrder) return;
     const token = localStorage.getItem('token');
     if (!token || !user) {
       toast.error('Please login to complete your booking');
@@ -368,7 +381,11 @@ export default function HotelDetailsPage() {
     }
     try {
       setSubmittingOrder(true);
-      const res = await axios.post(
+      if (!(await loadRazorpayCheckout())) {
+        toast.error('Razorpay Checkout could not be loaded. Please try again.');
+        return;
+      }
+      const res = await axios.post<BookingConfirmation & { payment?: RazorpayPaymentOrder }>(
         `${API_BASE}/api/orders/hotels`,
         {
           hotelId: hotel._id,
@@ -387,7 +404,7 @@ export default function HotelDetailsPage() {
           withCredentials: true,
         },
       );
-      await openRazorpayCheckout(res.data as BookingConfirmation & { payment?: RazorpayPaymentOrder });
+      openRazorpayCheckout(res.data);
     } catch (error: unknown) {
       toast.error(axios.isAxiosError<{ message?: string }>(error)
         ? error.response?.data?.message || 'Booking failed'

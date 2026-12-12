@@ -57,7 +57,7 @@ router.get('/compliance', protect, async (req, res) => {
         providerConfirmed = providerState.eligible;
         if (!providerConfirmed) {
           owner.vendorSettlementStatus = 'pending';
-          if (['rejected', 'suspended'].includes(providerState.accountStatus)) owner.razorpayLinkedAccountStatus = providerState.accountStatus;
+          owner.razorpayLinkedAccountStatus = providerState.linkedAccountStatus;
           await owner.save();
           state.vendorSettlementStatus = owner.vendorSettlementStatus;
           state.razorpayLinkedAccountStatus = owner.razorpayLinkedAccountStatus;

@@ -126,8 +126,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      const res = await api.get('/api/auth/me');
-      setUser(res.data.user);
+      const { data } = await api.get<Omit<User, 'id'> & { _id: string }>('/api/auth/me');
+      setUser({ id: data._id, name: data.name, email: data.email, role: data.role });
     } catch {
       localStorage.removeItem('token');
       setUser(null);
