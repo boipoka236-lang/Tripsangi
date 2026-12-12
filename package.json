@@ -1,3 +1,4 @@
+
 {
   "name": "tripsangi-travel-platform",
   "version": "1.0.0",
@@ -5,18 +6,18 @@
   "type": "module",
   "description": "Unified TripSangi Travel Platform (Frontend + Backend)",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   },
   "scripts": {
-    "build": "cd project && npx vite build",
+    "build": "vite build --config project/vite.config.js",
     "start": "node server/index.js",
     "start:prod": "npm run build && npm start",
-    "dev": "npx concurrently -n API,WEB -c blue,green \"npx nodemon server/index.js\" \"cd project && npx vite\"",
+    "dev": "concurrently -n API,WEB -c blue,green \"nodemon server/index.js\" \"vite --config project/vite.config.js\"",
     "test": "node --test server/tests/api.test.js",
     "test:unit": "node --test server/tests/hotelOwnerSecurity.test.js",
     "migrate:hotel-teams": "node server/scripts/migrateHotelTeams.js",
-    "typecheck": "cd project && npx tsc --noEmit -p tsconfig.app.json",
-    "lint": "cd project && npx eslint ."
+    "typecheck": "tsc --noEmit -p project/tsconfig.app.json",
+    "lint": "eslint project"
   },
   "dependencies": {
     "axios": "^1.6.7",
@@ -40,26 +41,25 @@
     "react-hook-form": "^7.54.2",
     "react-hot-toast": "^2.4.1",
     "react-leaflet": "^4.2.1",
-    "react-router-dom": "^6.22.3",
     "react-table": "^7.8.0",
     "sonner": "^2.0.3",
     "@vitejs/plugin-react": "^4.3.1",
-    "vite": "^5.4.2"
+    "vite": "^5.4.21",
+    "tailwindcss": "^3.4.1",
+    "postcss": "^8.4.35",
+    "autoprefixer": "^10.4.18"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
     "@types/leaflet": "^1.9.23",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
-    "autoprefixer": "^10.4.18",
     "concurrently": "^8.2.2",
     "eslint": "^9.9.1",
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.11",
     "globals": "^15.9.0",
     "nodemon": "^3.1.0",
-    "postcss": "^8.4.35",
-    "tailwindcss": "^3.4.1",
     "typescript": "^5.5.3",
     "typescript-eslint": "^8.3.0"
   }
