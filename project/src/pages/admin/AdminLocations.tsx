@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ImagePlus, Loader2, MapPin, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 import { API_BASE } from '../../config/api';
 
@@ -13,9 +13,20 @@ interface Location {
   country: string;
   images: string[];
   description: string;
+  googleMapsLink?: string;
+  coordinates?: { lat?: number; lng?: number };
 }
 
-type LocationFormData = Omit<Location, '_id'>;
+interface LocationFormData {
+  name: string;
+  city: string;
+  country: string;
+  images: string[];
+  description: string;
+  googleMapsLink: string;
+  coordinates: { lat: string; lng: string };
+}
+
 interface ImagePreview {
   file: File;
   url: string;
@@ -27,6 +38,8 @@ const emptyForm = (): LocationFormData => ({
   country: '',
   images: [],
   description: '',
+  googleMapsLink: '',
+  coordinates: { lat: '', lng: '' },
 });
 
 const getAuthHeaders = () => ({
@@ -93,6 +106,11 @@ export default function AdminLocations() {
       country: location.country,
       images: location.images || [],
       description: location.description,
+      googleMapsLink: location.googleMapsLink || '',
+      coordinates: {
+        lat: location.coordinates?.lat === undefined ? '' : String(location.coordinates.lat),
+        lng: location.coordinates?.lng === undefined ? '' : String(location.coordinates.lng),
+      },
     });
     setShowModal(true);
   };
@@ -116,6 +134,35 @@ export default function AdminLocations() {
     setImageFiles((current) => [...current, ...selected]);
   };
 
+  const useCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error('GPS location is not available in this browser.');
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const lat = coords.latitude.toFixed(6);
+        const lng = coords.longitude.toFixed(6);
+        setFormData((current) => ({
+          ...current,
+          coordinates: { lat, lng },
+          googleMapsLink: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+        }));
+        toast.success('GPS coordinates and Google Maps link added.');
+      },
+      (error) => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? 'Allow location access in your browser, then try again.'
+          : error.code === error.TIMEOUT
+            ? 'GPS lookup timed out. Try again in an open area.'
+            : 'Could not get your location. Check GPS and try again.';
+        toast.error(message);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (formData.images.length + imageFiles.length > 10) {
@@ -133,12 +180,17 @@ export default function AdminLocations() {
       city: formData.city.trim(),
       country: formData.country.trim(),
       description: formData.description.trim(),
+      googleMapsLink: formData.googleMapsLink.trim(),
+      coordinates: {
+        lat: formData.coordinates.lat,
+        lng: formData.coordinates.lng,
+      },
     };
 
     try {
       if (imageFiles.length > 0) {
         const upload = new FormData();
-        Object.entries(fields).forEach(([key, value]) => upload.append(key, value));
+        Object.entries(fields).forEach(([key, value]) => upload.append(key, typeof value === 'string' ? value : JSON.stringify(value)));
         upload.append('retainedImages', JSON.stringify(formData.images));
         imageFiles.forEach((file) => upload.append('images', file));
         if (editingLocation) {
@@ -196,7 +248,7 @@ export default function AdminLocations() {
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div>
           <h1 className='text-2xl font-bold'>Manage Locations</h1>
-          <p className='mt-1 text-sm text-slate-500'>Add the photos guests see on each destination page.</p>
+          <p className='mt-1 text-sm text-slate-500'>Edit destination details, photos, map link, and coordinates.</p>
         </div>
         <button
           type='button'
@@ -208,19 +260,20 @@ export default function AdminLocations() {
       </div>
 
       <div className='overflow-x-auto rounded-xl bg-white shadow-sm ring-1 ring-slate-200'>
-        <table className='w-full min-w-[680px] text-sm'>
+        <table className='w-full min-w-[760px] text-sm'>
           <thead className='bg-slate-50 text-left text-xs uppercase text-slate-500'>
             <tr>
               <th className='p-3'>Images</th>
               <th className='p-3'>Name</th>
               <th className='p-3'>City</th>
               <th className='p-3'>Country</th>
+              <th className='p-3'>Map / Links</th>
               <th className='p-3 text-right'>Actions</th>
             </tr>
           </thead>
           <tbody>
             {locations.length === 0 ? (
-              <tr><td colSpan={5} className='p-8 text-center text-slate-500'>No locations found. Add the first destination to get started.</td></tr>
+              <tr><td colSpan={6} className='p-8 text-center text-slate-500'>No locations found. Add the first destination to get started.</td></tr>
             ) : locations.map((location) => (
               <tr key={location._id} className='border-t border-slate-100'>
                 <td className='p-3'>
@@ -234,6 +287,10 @@ export default function AdminLocations() {
                 <td className='p-3 font-medium'>{location.name}</td>
                 <td className='p-3'>{location.city}</td>
                 <td className='p-3'>{location.country}</td>
+                <td className='p-3'>
+                  {location.googleMapsLink ? <a href={location.googleMapsLink} target='_blank' rel='noreferrer' className='text-blue-700 underline'>Open map</a> : <span className='text-slate-400'>No map link</span>}
+                  {location.coordinates?.lat !== undefined && location.coordinates?.lng !== undefined && <div className='mt-1 text-xs text-slate-500'>{location.coordinates.lat}, {location.coordinates.lng}</div>}
+                </td>
                 <td className='p-3'>
                   <div className='flex justify-end gap-2'>
                     <button type='button' onClick={() => openEditModal(location)} aria-label={`Edit ${location.name}`} className='rounded-lg p-2 text-blue-700 hover:bg-blue-50'>
@@ -318,6 +375,41 @@ export default function AdminLocations() {
               )}
             </section>
 
+            <label className='block text-sm font-medium'>Google Maps link
+              <input
+                type='url'
+                value={formData.googleMapsLink}
+                onChange={(event) => setFormData((current) => ({ ...current, googleMapsLink: event.target.value }))}
+                className='mt-1 min-h-11 w-full rounded-lg border px-3 py-2'
+                maxLength={1000}
+                placeholder='https://maps.google.com/...'
+              />
+            </label>
+
+            <section className='space-y-3 rounded-xl border p-3 sm:p-4'>
+              <div className='flex flex-wrap items-start justify-between gap-3'>
+                <div>
+                  <h3 className='text-sm font-semibold'>Coordinates</h3>
+                  <p className='mt-1 text-xs text-slate-500'>Use GPS while at the destination, or enter coordinates manually.</p>
+                </div>
+                <button
+                  type='button'
+                  onClick={useCurrentLocation}
+                  className='inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50'
+                >
+                  <MapPin size={16} /> Use current GPS
+                </button>
+              </div>
+              <div className='grid gap-3 sm:grid-cols-2'>
+                <label className='block text-sm font-medium'>Latitude
+                  <input type='number' step='any' min='-90' max='90' value={formData.coordinates.lat} onChange={(event) => setFormData((current) => ({ ...current, coordinates: { ...current.coordinates, lat: event.target.value } }))} className='mt-1 min-h-11 w-full rounded-lg border px-3 py-2' />
+                </label>
+                <label className='block text-sm font-medium'>Longitude
+                  <input type='number' step='any' min='-180' max='180' value={formData.coordinates.lng} onChange={(event) => setFormData((current) => ({ ...current, coordinates: { ...current.coordinates, lng: event.target.value } }))} className='mt-1 min-h-11 w-full rounded-lg border px-3 py-2' />
+                </label>
+              </div>
+            </section>
+
             <div className='flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end'>
               <button type='button' onClick={closeModal} className='min-h-11 rounded-lg border px-4 py-2 font-medium'>Cancel</button>
               <button disabled={submitting} className='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-60'>
@@ -331,3 +423,4 @@ export default function AdminLocations() {
     </div>
   );
 }
+ 
