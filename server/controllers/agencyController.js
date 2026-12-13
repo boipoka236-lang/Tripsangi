@@ -1,4 +1,4 @@
-import Tourist from '../models/agency.js';
+import Tourist from '../models/Agency.js';
 
 export const createTourist = async (req, res) => {
   try {
