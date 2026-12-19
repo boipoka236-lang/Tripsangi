@@ -91,19 +91,16 @@ export default function NearestHotelsSection({
 }: {
   title?: string;
 }) {
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({
-    lat: 22.5726,
-    lng: 88.3639,
-  });
-  const [manualLat, setManualLat] = useState('22.5726');
-  const [manualLng, setManualLng] = useState('88.3639');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [manualLat, setManualLat] = useState('');
+  const [manualLng, setManualLng] = useState('');
   const [maxDistance, setMaxDistance] = useState<string>('');
   const [hotels, setHotels] = useState<HotelItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
   const [searchingCity, setSearchingCity] = useState(false);
-  const [locationSource, setLocationSource] = useState<'gps' | 'search' | 'manual'>('search');
-  const [activeCityLabel, setActiveCityLabel] = useState('Kolkata');
+  const [locationSource, setLocationSource] = useState<'gps' | 'search' | 'manual' | 'none'>('none');
+  const [activeCityLabel, setActiveCityLabel] = useState('Waiting for location');
 
   // Suggestable city search state
   const [cityQuery, setCityQuery] = useState('');
@@ -211,7 +208,6 @@ export default function NearestHotelsSection({
         setActiveCityLabel('My GPS Location');
         setLocating(false);
         toast.success('Current location detected!');
-        fetchNearest(lat, lng, maxDistance);
       },
       (err) => {
         setLocating(false);
@@ -219,11 +215,15 @@ export default function NearestHotelsSection({
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
-  }, [fetchNearest, maxDistance]);
+  }, []);
 
   useEffect(() => {
-    fetchNearest(coords.lat, coords.lng, maxDistance);
-  }, [coords.lat, coords.lng, maxDistance, fetchNearest]);
+    detectCurrentLocation();
+  }, [detectCurrentLocation]);
+
+  useEffect(() => {
+    if (coords) fetchNearest(coords.lat, coords.lng, maxDistance);
+  }, [coords, maxDistance, fetchNearest]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,10 +250,7 @@ export default function NearestHotelsSection({
           <h2 className='text-2xl font-bold text-gray-900 dark:text-white mt-1'>{title}</h2>
           <p className='text-sm text-gray-600 dark:text-gray-400'>
             Active Location: <span className='font-semibold text-gray-900 dark:text-white'>{activeCityLabel}</span> •{' '}
-            <span className='font-mono font-medium'>
-              {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}
-            </span>{' '}
-            ({locationSource === 'gps' ? 'GPS' : locationSource === 'manual' ? 'Custom' : 'City Search'})
+            {coords ? <><span className='font-mono font-medium'>{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</span>{' '}({locationSource === 'gps' ? 'GPS' : locationSource === 'manual' ? 'Custom' : 'City Search'})</> : <span className='font-medium'>Allow location access or choose a city below</span>}
           </p>
         </div>
 
@@ -368,7 +365,7 @@ export default function NearestHotelsSection({
       </div>
 
       {/* Interactive Map */}
-      <div className='h-72 w-full rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 z-0 relative'>
+      {coords ? <div className='h-72 w-full rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 z-0 relative'>
         <MapContainer center={[coords.lat, coords.lng]} zoom={7} className='h-full w-full'>
           <RecenterMap lat={coords.lat} lng={coords.lng} />
           <TileLayer
@@ -400,10 +397,15 @@ export default function NearestHotelsSection({
               ),
           )}
         </MapContainer>
-      </div>
+      </div> : <div className='flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-6 text-center dark:border-teal-900 dark:bg-teal-950/20'>
+        <Navigation className='mb-3 h-9 w-9 text-teal-700 dark:text-teal-400' />
+        <h3 className='text-lg font-bold text-gray-900 dark:text-white'>{locating ? 'Finding your location…' : 'Share your location to find nearby stays'}</h3>
+        <p className='mt-1 max-w-md text-sm text-gray-600 dark:text-gray-400'>We’ll use your location to search nearby hotels. You can also search for a city or enter coordinates below.</p>
+        {!locating && <button type='button' onClick={detectCurrentLocation} className='mt-4 min-h-11 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800'>Use my location</button>}
+      </div>}
 
       {/* Nearest Hotels Grid */}
-      {loading ? (
+      {!coords ? null : loading ? (
         <div className='flex items-center justify-center py-10'>
           <Loader2 className='h-8 w-8 animate-spin text-blue-600' />
         </div>
