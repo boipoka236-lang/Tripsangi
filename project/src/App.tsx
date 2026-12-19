@@ -47,7 +47,7 @@ function App() {
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <AuthProvider>
         <ThemeProvider>
-          <div className='min-h-screen bg-white dark:bg-gray-900 transition-colors duration-200'>
+          <div className='app-shell min-h-screen bg-white dark:bg-gray-900 transition-colors duration-200'>
             <Navbar />
 
             <Routes>
