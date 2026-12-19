@@ -22,7 +22,6 @@ interface Location {
 
 export default function LocationsPage() {
   const navigate = useNavigate();
-
   const [locations, setLocations] = useState<Location[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState<boolean>(false);
@@ -104,22 +103,24 @@ export default function LocationsPage() {
 
   /* -------------------- UI -------------------- */
   return (
-    <div className='min-h-screen bg-gray-50 dark:bg-gray-900 px-6 py-10'>
+    <main className='min-h-screen bg-[#f7f8f6] dark:bg-gray-950 px-4 py-7 sm:px-6 sm:py-10'>
       <div className='max-w-7xl mx-auto'>
         {/* Header */}
         <div className='mb-10'>
-          <h1 className='text-4xl font-extrabold mb-3 dark:text-white'>Explore Destinations</h1>
-          <p className='text-gray-600 dark:text-gray-400'>Search by city, country, or place name</p>
+          <span className='text-xs font-bold uppercase tracking-[.18em] text-teal-700 dark:text-teal-400'>Find your next escape</span>
+          <h1 className='mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight mb-2 dark:text-white'>Explore destinations</h1>
+          <p className='text-sm sm:text-base text-gray-600 dark:text-gray-400'>A little inspiration for wherever you want to go.</p>
         </div>
 
         {/* Search */}
-        <div className='relative mb-8 max-w-lg'>
-          <Search className='absolute left-4 top-3.5 text-gray-400' />
+        <div className='relative mb-6 max-w-xl'>
+          <Search className='absolute left-4 top-1/2 -translate-y-1/2 text-gray-400' aria-hidden='true' />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder='Search destinations...'
-            className='w-full pl-12 pr-4 py-3 rounded-xl border bg-white dark:bg-gray-800 dark:text-white focus:ring-2 focus:ring-blue-500'
+            aria-label='Search destinations by city, country, or place name'
+            className='w-full min-h-12 pl-12 pr-4 py-3 rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-teal-600 outline-none'
           />
         </div>
 
@@ -136,27 +137,33 @@ export default function LocationsPage() {
         )}
 
         {/* Locations Grid */}
-        <div className='grid sm:grid-cols-2 lg:grid-cols-3 gap-8'>
+        <div className='grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5'>
           {locations.map((loc) => {
             const images = getImages(loc);
             const currentIndex = currentImageIndex[loc._id] || 0;
             const hasMultipleImages = images.length > 1;
 
             return (
-              <div
+              <article
                 key={loc._id}
+                role='link'
+                tabIndex={0}
+                aria-label={`Explore ${loc.name}`}
                 onClick={() => navigate(`/locations/${loc._id}`)}
+                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(`/locations/${loc._id}`); } }}
                 onMouseEnter={() => handleMouseEnter(loc._id, images.length)}
                 onMouseLeave={handleMouseLeave}
-                className='bg-white dark:bg-gray-800 rounded-3xl overflow-hidden shadow hover:shadow-lg transition cursor-pointer'
+                className='group bg-white dark:bg-gray-900 rounded-2xl sm:rounded-3xl overflow-hidden border border-gray-100 dark:border-gray-800 shadow-sm hover:shadow-lg transition duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 cursor-pointer'
               >
                 {/* Image Carousel */}
-                <div className='relative h-48 overflow-hidden group'>
+                <div className='relative aspect-[4/3] sm:aspect-[5/4] overflow-hidden bg-gray-200 dark:bg-gray-800'>
                   <img
                     src={images[currentIndex]}
                     alt={loc.name}
-                    className='w-full h-full object-cover hover:scale-110 transition-transform'
+                    loading='lazy'
+                    className='w-full h-full object-cover transition-transform duration-500 group-hover:scale-105'
                   />
+                  <div className='absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent pointer-events-none' />
 
                   {/* Navigation Buttons */}
                   {hasMultipleImages && (
@@ -173,31 +180,23 @@ export default function LocationsPage() {
                   )}
                 </div>
 
-                <div className='p-5'>
-                  <h3 className='text-xl font-bold dark:text-white'>{loc.name}</h3>
+                <div className='p-3 sm:p-5'>
+                  <h3 className='text-sm sm:text-lg font-bold leading-snug dark:text-white'>{loc.name}</h3>
 
-                  <div className='flex items-center gap-2 text-gray-600 dark:text-gray-400 mt-1'>
-                    <MapPin className='h-4 w-4' />
+                  <div className='flex items-start gap-1.5 text-xs sm:text-sm text-gray-600 dark:text-gray-400 mt-1'>
+                    <MapPin className='h-3.5 w-3.5 mt-0.5 shrink-0 text-teal-700' />
                     {loc.city}, {loc.country}
                   </div>
 
                   {loc.googleMapsLink && (
-                    <a
-                      href={loc.googleMapsLink}
-                      target='_blank'
-                      rel='noreferrer'
-                      onClick={(e) => e.stopPropagation()}
-                      className='inline-flex items-center gap-1 mt-3 text-sm text-blue-600 hover:underline'
-                    >
-                      View on Map <ExternalLink className='h-4 w-4' />
-                    </a>
+                    <a href={loc.googleMapsLink} target='_blank' rel='noreferrer' onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className='hidden sm:inline-flex items-center gap-1 mt-3 text-sm text-teal-700 dark:text-teal-400'>View on Map <ExternalLink className='h-4 w-4' /></a>
                   )}
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
