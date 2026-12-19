@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { MapPin, Car, Hotel, Route, Menu, X, Sun, Moon, Compass, Shield, Building2 } from 'lucide-react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { MapPin, Car, Hotel, Route, Menu, X, Sun, Moon, Compass, Shield, Building2, UserRound, Sparkles, X as CloseIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -10,6 +10,21 @@ export default function Navbar() {
   const { theme, toggleTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const [exploreOpen, setExploreOpen] = useState(false);
+
+  const profilePath = user?.role === 'hotel_owner' ? '/hotel-owner/dashboard/home'
+    : user?.role === 'hotel_manager' ? '/hotel-manager'
+      : user?.role === 'vehicle_owner' ? '/vehicle-owner/dashboard'
+        : user?.role === 'admin' || user?.role === 'superadmin' ? '/admin' : '/login';
+
+  const mobileItems = [
+    { to: '/locations', label: 'Destinations', shortLabel: 'Explore', icon: MapPin },
+    { to: '/transport', label: 'Transport', shortLabel: 'Transport', icon: Car },
+    { to: '/hotels', label: 'Hotels', shortLabel: 'Hotels', icon: Hotel },
+    { to: '/nearest-hotels', label: 'Nearest Hotels', shortLabel: 'Nearby', icon: Compass },
+    { to: '/route-planning', label: 'Route Planning', shortLabel: 'Routes', icon: Route },
+    { to: profilePath, label: 'Profile', shortLabel: 'Profile', icon: UserRound },
+  ];
 
   const handleLogout = async () => {
     await logout();
@@ -17,6 +32,7 @@ export default function Navbar() {
   };
 
   return (
+    <>
     <nav className='bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700'>
       <div className='max-w-7xl mx-auto px-4'>
         <div className='flex items-center justify-between h-16'>
@@ -291,5 +307,33 @@ export default function Navbar() {
         )}
       </div>
     </nav>
+    <nav className='mobile-bottom-nav' aria-label='Primary navigation'>
+      <div className='mobile-nav-items'>
+        {mobileItems.map(({ to, label, shortLabel, icon: Icon }) => (
+          <NavLink key={label} to={to} className={({ isActive }) => `mobile-nav-link${isActive ? ' is-active' : ''}`} aria-label={label}>
+            <Icon aria-hidden='true' /> <span>{shortLabel}</span>
+          </NavLink>
+        ))}
+      </div>
+      <button className='mobile-explore-fab' onClick={() => setExploreOpen(true)} aria-label='Open Explore menu' aria-expanded={exploreOpen}>
+        <Sparkles aria-hidden='true' />
+      </button>
+    </nav>
+    {exploreOpen && <div className='explore-sheet-backdrop' onClick={() => setExploreOpen(false)}>
+      <section className='explore-sheet' role='dialog' aria-modal='true' aria-labelledby='explore-sheet-title' onClick={(event) => event.stopPropagation()}>
+        <div className='explore-sheet-heading'><div><span className='explore-eyebrow'>TRIPSANGI</span><h2 id='explore-sheet-title'>Where to next?</h2></div><button className='explore-close' onClick={() => setExploreOpen(false)} aria-label='Close Explore menu'><CloseIcon /></button></div>
+        <div className='explore-sheet-links'>
+          {[
+            { to: '/locations', label: 'Explore Destinations', icon: MapPin },
+            { to: '/transport', label: 'Find Transport', icon: Car },
+            { to: '/hotels', label: 'Discover Hotels', icon: Hotel },
+            { to: '/nearest-hotels', label: 'Find Nearby Hotels', icon: Compass },
+            { to: '/route-planning', label: 'Plan a Route', icon: Route },
+            { to: profilePath, label: 'My Profile', icon: UserRound },
+          ].map(({ to, label, icon: Icon }) => <Link key={label} to={to} onClick={() => setExploreOpen(false)}><Icon aria-hidden='true' /><span>{label}</span><span aria-hidden='true'>›</span></Link>)}
+        </div>
+      </section>
+    </div>}
+    </>
   );
 }
